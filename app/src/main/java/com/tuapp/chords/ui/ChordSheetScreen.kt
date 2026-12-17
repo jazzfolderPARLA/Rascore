@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Tune
@@ -23,13 +22,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuapp.chords.R
+import com.tuapp.chords.data.AppSettings
+import com.tuapp.chords.data.ChartFontStyle
 import com.tuapp.chords.data.MeasureAnnotationEntity
 import com.tuapp.chords.data.MusicSymbolType
+import com.tuapp.chords.data.ReadingTheme
 import com.tuapp.chords.parser.ParsedMeasure
 import com.tuapp.chords.parser.ParsedSong
 import kotlin.math.abs
 
 val BravuraFontFamily = FontFamily(Font(R.font.bravura_text))
+
+val ModernChordFont = FontFamily(
+    Font(R.font.barlow_condensed_regular, FontWeight.Normal),
+    Font(R.font.barlow_condensed_regular, FontWeight.Medium),
+    Font(R.font.barlow_condensed_bold, FontWeight.SemiBold),
+    Font(R.font.barlow_condensed_bold, FontWeight.Bold)
+)
+
+val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
 
 data class KeyChoice(
     val label: String,
@@ -54,6 +65,7 @@ private val MinorKeys = listOf(
 fun ChordSheetScreen(
     song: ParsedSong,
     annotations: List<MeasureAnnotationEntity>,
+    settings: AppSettings,
     initialTransposeSemitones: Int,
     initialTargetFifths: Int?,
     setlistPositionLabel: String? = null,
@@ -69,15 +81,21 @@ fun ChordSheetScreen(
         mutableIntStateOf(initialTargetFifths ?: song.originalFifths)
     }
 
-    var isDarkStage by remember { mutableStateOf(true) }
     var showTransposeSheet by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    val chartBg = if (isDarkStage) Color(0xFF000000) else Color(0xFFFAFAFA)
-    val chartInk = if (isDarkStage) Color(0xFFFFFFFF) else Color(0xFF111111)
-    val chartMuted = if (isDarkStage) Color(0xFFB5B5BD) else Color(0xFF555555)
-    val accentColor = if (isDarkStage) Color(0xFF64B5F6) else Color(0xFF1565C0)
+    val activeChordFont = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) {
+        HandwrittenChordFont
+    } else {
+        ModernChordFont
+    }
+
+    val isDark = settings.theme == ReadingTheme.DARK_STAGE
+    val chartBg = if (isDark) Color(0xFF000000) else Color(0xFFF6F1E7)
+    val chartInk = if (isDark) Color(0xFFF3F3F5) else Color(0xFF23201B)
+    val chartMuted = if (isDark) Color(0xFFA8A8B2) else Color(0xFF6B655B)
+    val accentColor = if (isDark) Color(0xFF64B5F6) else Color(0xFF1E5F9E)
 
     val keyList = if (song.isMinor) MinorKeys else MajorKeys
     val originalKey = remember(song) {
@@ -102,13 +120,13 @@ fun ChordSheetScreen(
                     .fillMaxWidth()
                     .background(chartBg)
                     .statusBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = chartMuted)
                     }
 
@@ -117,7 +135,8 @@ fun ChordSheetScreen(
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center,
                         color = chartInk,
-                        fontSize = 18.sp,
+                        fontFamily = activeChordFont,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -125,16 +144,12 @@ fun ChordSheetScreen(
 
                     TextButton(
                         onClick = { showTransposeSheet = true },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(3.dp))
                         Text(currentKeyLabel, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-
-                    IconButton(onClick = { isDarkStage = !isDarkStage }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Brightness6, contentDescription = "Día/Noche", tint = chartMuted, modifier = Modifier.size(18.dp))
                     }
 
                     IconButton(onClick = { isEditMode = !isEditMode }, modifier = Modifier.size(34.dp)) {
@@ -168,6 +183,7 @@ fun ChordSheetScreen(
                         Text(
                             text = leftInfo,
                             color = chartMuted,
+                            fontFamily = activeChordFont,
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -177,6 +193,7 @@ fun ChordSheetScreen(
                             Text(
                                 text = song.composer,
                                 color = chartMuted,
+                                fontFamily = activeChordFont,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -233,6 +250,7 @@ fun ChordSheetScreen(
                                 targetFifths = activeFifths,
                                 annotations = annotationsByMeasure[measure.number].orEmpty(),
                                 isEditMode = isEditMode,
+                                chordFont = activeChordFont,
                                 chartBg = chartBg,
                                 chartInk = chartInk,
                                 chartMuted = chartMuted,
