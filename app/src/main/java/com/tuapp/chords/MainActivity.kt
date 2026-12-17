@@ -66,6 +66,35 @@ class MainActivity : ComponentActivity() {
             val settings by settingsStore.settings.collectAsState()
             val colorScheme = if (settings.theme == ReadingTheme.DARK_STAGE) DarkStageColors else WarmPaperColors
 
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    val prefs = getSharedPreferences("rascore_prefs", MODE_PRIVATE)
+                    val hasAsset = runCatching { assets.list("")?.contains("00_Test.musicxml") == true }.getOrDefault(false)
+                    if (hasAsset && !prefs.getBoolean("seeded_00_test_v1", false)) {
+                        val bytes = assets.open("00_Test.musicxml").readBytes()
+                        val (parsed, plainXml) = MusicXmlParser.parseFromBytes(bytes, "00 Test.musicxml")
+                        val existing = database.songDao().observeAllSongs().first().find { it.title == parsed.title }
+                        val songsDir = File(filesDir, "songs").apply { mkdirs() }
+                        val localFile = File(songsDir, "seed_00_test.musicxml")
+                        localFile.writeText(plainXml)
+                        if (existing == null) {
+                            database.songDao().insertSong(
+                                SongEntity(
+                                    title = parsed.title,
+                                    composer = parsed.composer,
+                                    originalFifths = parsed.originalFifths,
+                                    isMinor = parsed.isMinor,
+                                    localXmlPath = localFile.absolutePath
+                                )
+                            )
+                        } else {
+                            File(existing.localXmlPath).writeText(plainXml)
+                        }
+                        prefs.edit().putBoolean("seeded_00_test_v1", true).apply()
+                    }
+                }
+            }
+
             MaterialTheme(colorScheme = colorScheme) {
                 var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
                 var isBusy by remember { mutableStateOf(false) }
@@ -195,7 +224,7 @@ class MainActivity : ComponentActivity() {
                         onSelectFont = { settingsStore.setFontStyle(it) },
                         onCreateBackupClick = {
                             val stamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
-                            createBackupLauncher.launch("Rascore_Backup_$stamp.zip")
+                            createBackupLauncher.launch("RaScore_Backup_$stamp.zip")
                         },
                         onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) }
                     )
