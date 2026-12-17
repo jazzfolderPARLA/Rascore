@@ -59,6 +59,12 @@ internal object MusicXmlTagReaders {
 
     fun cleanText(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
 
+    fun normalizeRehearsal(raw: String): String = when (raw) {
+        "i" -> "in"
+        "v" -> "V"
+        else -> raw
+    }
+
     fun isNavOrRepeatWord(word: String): Boolean {
         val w = word.lowercase()
         return w.startsWith("d.c") || w.startsWith("d.s") || w.contains("coda") || w == "fine" || w.contains("segno")
@@ -97,8 +103,11 @@ internal object MusicXmlTagReaders {
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "direction")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "rehearsal" -> rehearsal = cleanText(parser.nextText())
-                    "words" -> words = cleanText(parser.nextText())
+                    "rehearsal" -> rehearsal = normalizeRehearsal(cleanText(parser.nextText()))
+                    "words" -> {
+                        val w = cleanText(parser.nextText())
+                        if (w != "//") words = w
+                    }
                     "segno" -> hasSegno = true
                     "coda" -> hasCoda = true
                     "per-minute" -> tempo = cleanText(parser.nextText()).toFloatOrNull()?.toInt()
@@ -155,11 +164,8 @@ internal object MusicXmlTagReaders {
                         val type = parser.getAttributeValue(null, "type") ?: "start"
                         val slashes = parser.getAttributeValue(null, "slashes")?.toIntOrNull()
                         val textNum = cleanText(parser.nextText()).toIntOrNull()
-                        if (type == "stop") {
-                            repeatStop = true
-                        } else {
-                            repeatStartCount = (textNum ?: slashes ?: 1).coerceIn(1, 4)
-                        }
+                        if (type == "stop") repeatStop = true
+                        else repeatStartCount = (textNum ?: slashes ?: 1).coerceIn(1, 4)
                     }
                 }
             }
@@ -184,7 +190,7 @@ internal object MusicXmlTagReaders {
                     "root-step" -> rootStep = cleanText(parser.nextText())
                     "root-alter" -> rootAlter = parser.nextText().trim().toIntOrNull() ?: 0
                     "kind" -> {
-                        kindTextAttr = parser.getAttributeValue(null, "text")
+                        kindTextAttr = parser.getAttributeValue(null, "text")?.replace("*", "")?.trim()
                         kindName = cleanText(parser.nextText())
                     }
                     "bass-step" -> bassStep = cleanText(parser.nextText())
@@ -197,10 +203,24 @@ internal object MusicXmlTagReaders {
         }
 
         val step = rootStep ?: return null to 0
-        val baseQuality = kindTextAttr ?: mapKindToText(kindName)
-        val extraDegrees = degrees.filter { !baseQuality.contains(it, ignoreCase = true) }.joinToString("")
+        var baseQuality = when (kindTextAttr) {
+            null -> mapKindToText(kindName)
+            "maj7" -> "Δ"
+            "m" -> "-"
+            else -> kindTextAttr
+        }
 
-        return ChordSymbol(step, rootAlter, "$baseQuality$extraDegrees", bassStep, bassAlter) to offset
+        val qualityFinal = if (baseQuality.contains("alt", ignoreCase = true)) {
+            baseQuality
+        } else if ((baseQuality == "m7" || baseQuality == "-7") && "b5" in degrees) {
+            val rest = degrees.filter { it != "b5" && !baseQuality.contains(it, true) }.joinToString("")
+            "ø$rest"
+        } else {
+            val extra = degrees.filter { !baseQuality.contains(it, ignoreCase = true) }.joinToString("")
+            "$baseQuality$extra"
+        }
+
+        return ChordSymbol(step, rootAlter, qualityFinal, bassStep, bassAlter) to offset
     }
 
     private fun readDegree(parser: XmlPullParser): String? {
@@ -266,9 +286,9 @@ internal object MusicXmlTagReaders {
         "major" -> ""
         "minor" -> "-"
         "dominant" -> "7"
-        "major-seventh" -> "Δ7"
+        "major-seventh" -> "Δ"
         "minor-seventh" -> "-7"
-        "half-diminished" -> "ø7"
+        "half-diminished" -> "ø"
         "diminished" -> "°"
         "diminished-seventh" -> "°7"
         "augmented" -> "+"
@@ -277,7 +297,7 @@ internal object MusicXmlTagReaders {
         "dominant-ninth" -> "9"
         "major-ninth" -> "Δ9"
         "minor-ninth" -> "-9"
-        "suspended-fourth" -> "7sus"
+        "suspended-fourth" -> "sus4"
         "suspended-second" -> "sus2"
         "power" -> "5"
         else -> ""
