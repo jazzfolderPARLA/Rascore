@@ -2,6 +2,8 @@ package com.tuapp.chords.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 data class SetlistSongDetail(
@@ -36,6 +38,9 @@ interface AnnotationDao {
     @Query("DELETE FROM measure_annotations WHERE songId = :songId AND measureNumber = :measure AND slotIndex = :slot")
     suspend fun deleteSlot(songId: Long, measure: Int, slot: Int)
 
+    @Query("DELETE FROM measure_annotations WHERE songId = :songId AND measureNumber = :measure AND slotIndex >= :maxSlots")
+    suspend fun trimSlotsAbove(songId: Long, measure: Int, maxSlots: Int)
+
     @Transaction
     suspend fun upsertAnnotation(
         songId: Long,
@@ -57,6 +62,18 @@ interface AnnotationDao {
             )
         )
     }
+}
+
+@Dao
+interface MeasureGridDao {
+    @Query("SELECT * FROM measure_grids WHERE songId = :songId")
+    fun observeGridsForSong(songId: Long): Flow<List<MeasureGridEntity>>
+
+    @Query("SELECT * FROM measure_grids WHERE songId = :songId")
+    suspend fun getGridsForSongOnce(songId: Long): List<MeasureGridEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setMeasureGrid(grid: MeasureGridEntity)
 }
 
 @Dao
@@ -97,20 +114,38 @@ interface SetlistDao {
     entities = [
         SongEntity::class,
         MeasureAnnotationEntity::class,
+        MeasureGridEntity::class,
         SetlistEntity::class,
         SetlistItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun annotationDao(): AnnotationDao
+    abstract fun measureGridDao(): MeasureGridDao
     abstract fun setlistDao(): SetlistDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `measure_grids` (
+                        `songId` INTEGER NOT NULL,
+                        `measureNumber` INTEGER NOT NULL,
+                        `slotCount` INTEGER NOT NULL,
+                        PRIMARY KEY(`songId`, `measureNumber`),
+                        FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -118,7 +153,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "chords_database.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
