@@ -2,6 +2,8 @@ package com.tuapp.chords.parser
 
 import org.xmlpull.v1.XmlPullParser
 
+enum class MeasureRepeatMode { NONE, ONE_BAR, TWO_BAR_FIRST, TWO_BAR_SECOND }
+
 data class TimedChord(
     val beatPosition: Float,
     val chord: ChordSymbol
@@ -12,7 +14,7 @@ data class ParsedMeasure(
     val chords: List<TimedChord>,
     val rehearsalMark: String? = null,
     val staffText: String? = null,
-    val isMeasureRepeat: Boolean = false,
+    val repeatMode: MeasureRepeatMode = MeasureRepeatMode.NONE,
     val startsNewLine: Boolean = false,
     val repeatStart: Boolean = false,
     val repeatEnd: Boolean = false,
@@ -41,6 +43,16 @@ internal data class DirInfo(
     val tempo: Int? = null,
     val hasSegno: Boolean = false,
     val hasCoda: Boolean = false
+)
+
+internal data class AttrInfo(
+    val divisions: Int? = null,
+    val fifths: Int? = null,
+    val isMinor: Boolean? = null,
+    val beats: Int? = null,
+    val beatType: Int? = null,
+    val repeatStartCount: Int = 0,
+    val repeatStop: Boolean = false
 )
 
 internal object MusicXmlTagReaders {
@@ -122,16 +134,14 @@ internal object MusicXmlTagReaders {
         onResult(barStyle, repeatDir, ending)
     }
 
-    fun readAttributes(
-        parser: XmlPullParser,
-        onAttributes: (Int?, Int?, Boolean?, Int?, Int?, Boolean) -> Unit
-    ) {
+    fun readAttributes(parser: XmlPullParser): AttrInfo {
         var div: Int? = null
         var fifths: Int? = null
         var isMinor: Boolean? = null
         var beats: Int? = null
         var beatType: Int? = null
-        var mRepeat = false
+        var repeatStartCount = 0
+        var repeatStop = false
 
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "attributes")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
@@ -141,12 +151,21 @@ internal object MusicXmlTagReaders {
                     "mode" -> isMinor = parser.nextText().trim().equals("minor", ignoreCase = true)
                     "beats" -> beats = parser.nextText().trim().toIntOrNull()
                     "beat-type" -> beatType = parser.nextText().trim().toIntOrNull()
-                    "measure-repeat" -> if (parser.getAttributeValue(null, "type") != "stop") mRepeat = true
+                    "measure-repeat" -> {
+                        val type = parser.getAttributeValue(null, "type") ?: "start"
+                        val slashes = parser.getAttributeValue(null, "slashes")?.toIntOrNull()
+                        val textNum = cleanText(parser.nextText()).toIntOrNull()
+                        if (type == "stop") {
+                            repeatStop = true
+                        } else {
+                            repeatStartCount = (textNum ?: slashes ?: 1).coerceIn(1, 4)
+                        }
+                    }
                 }
             }
             parser.next()
         }
-        onAttributes(div, fifths, isMinor, beats, beatType, mRepeat)
+        return AttrInfo(div, fifths, isMinor, beats, beatType, repeatStartCount, repeatStop)
     }
 
     fun readHarmony(parser: XmlPullParser): Pair<ChordSymbol?, Int> {
@@ -181,13 +200,7 @@ internal object MusicXmlTagReaders {
         val baseQuality = kindTextAttr ?: mapKindToText(kindName)
         val extraDegrees = degrees.filter { !baseQuality.contains(it, ignoreCase = true) }.joinToString("")
 
-        return ChordSymbol(
-            rootStep = step,
-            rootAlter = rootAlter,
-            qualityText = "$baseQuality$extraDegrees",
-            bassStep = bassStep,
-            bassAlter = bassAlter
-        ) to offset
+        return ChordSymbol(step, rootAlter, "$baseQuality$extraDegrees", bassStep, bassAlter) to offset
     }
 
     private fun readDegree(parser: XmlPullParser): String? {
