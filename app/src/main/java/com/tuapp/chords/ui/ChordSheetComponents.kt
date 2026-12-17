@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +38,7 @@ fun MeasureCell(
     targetFifths: Int,
     annotations: List<MeasureAnnotationEntity>,
     isEditMode: Boolean,
+    chordFont: FontFamily,
     chartBg: Color,
     chartInk: Color,
     chartMuted: Color,
@@ -46,20 +48,13 @@ fun MeasureCell(
 ) {
     val transposedChords = remember(measure.chords, transposeSemitones, targetFifths) {
         measure.chords.map { timed ->
-            ChordTransposer.transposeChord(
-                chord = timed.chord,
-                semitoneShift = transposeSemitones,
-                targetFifths = targetFifths
-            )
+            ChordTransposer.transposeChord(timed.chord, transposeSemitones, targetFifths)
         }
     }
-
     val shownTimeSig = measure.timeSignatureChange
         ?: if (isFirstMeasureOverall) (defaultBeats to defaultBeatType) else null
 
-    Box(
-        modifier = modifier.defaultMinSize(minHeight = 68.dp)
-    ) {
+    Box(modifier = modifier.defaultMinSize(minHeight = 68.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val topY = 18.dp.toPx()
             val bottomY = size.height - 4.dp.toPx()
@@ -98,9 +93,7 @@ fun MeasureCell(
                     drawLine(barColor, Offset(rx - 5f, topY), Offset(rx - 5f, bottomY), strokeWidth = 2f)
                     drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 2f)
                 }
-                else -> {
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 2.2f)
-                }
+                else -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 2.2f)
             }
 
             if (measure.endingNumber != null) {
@@ -117,104 +110,47 @@ fun MeasureCell(
         val rightPad = if (measure.repeatEnd) 13.dp else 7.dp
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = leftPad, end = rightPad, top = 0.dp, bottom = 4.dp)
+            modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 4.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(16.dp),
+                modifier = Modifier.fillMaxWidth().height(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (measure.rehearsalMark != null) {
-                    Box(
-                        modifier = Modifier
-                            .background(chartInk, RoundedCornerShape(2.dp))
-                            .padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = measure.rehearsalMark,
-                            color = chartBg,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 12.sp
-                        )
+                    Box(modifier = Modifier.background(chartInk, RoundedCornerShape(2.dp)).padding(horizontal = 4.dp)) {
+                        Text(measure.rehearsalMark, color = chartBg, fontFamily = chordFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp)
                     }
                     Spacer(Modifier.width(4.dp))
                 }
                 if (measure.endingNumber != null) {
-                    Text(
-                        text = "${measure.endingNumber}.",
-                        color = chartInk,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 12.sp
-                    )
+                    Text("${measure.endingNumber}.", color = chartInk, fontFamily = chordFont, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp)
                     Spacer(Modifier.width(4.dp))
                 }
                 if (measure.staffText != null) {
-                    Text(
-                        text = measure.staffText,
-                        color = accentColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(measure.staffText, color = accentColor, fontFamily = chordFont, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, lineHeight = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (shownTimeSig != null) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Text(
-                            text = "${shownTimeSig.first}",
-                            color = chartInk,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 14.sp
-                        )
-                        Text(
-                            text = "${shownTimeSig.second}",
-                            color = chartInk,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 14.sp
-                        )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = 6.dp)) {
+                        Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
+                        Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
                     }
                 }
 
                 if (measure.isMeasureRepeat || transposedChords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("%", fontSize = 20.sp, color = chartMuted, fontWeight = FontWeight.Bold)
+                        Text("%", fontFamily = chordFont, fontSize = 20.sp, color = chartMuted, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     val count = transposedChords.size
-                    val rootSize = when {
-                        count >= 3 -> 15.sp
-                        count == 2 -> 19.sp
-                        else -> 23.sp
-                    }
-                    val qualSize = when {
-                        count >= 3 -> 10.sp
-                        count == 2 -> 12.sp
-                        else -> 14.sp
-                    }
-                    val bassSize = when {
-                        count >= 3 -> 10.sp
-                        count == 2 -> 11.sp
-                        else -> 13.sp
-                    }
+                    val rootSize = when { count >= 3 -> 16.sp; count == 2 -> 20.sp; else -> 24.sp }
+                    val qualSize = when { count >= 3 -> 11.sp; count == 2 -> 13.sp; else -> 15.sp }
+                    val bassSize = when { count >= 3 -> 10.sp; count == 2 -> 12.sp; else -> 14.sp }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -226,18 +162,11 @@ fun MeasureCell(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = buildAnnotatedString {
-                                        withStyle(SpanStyle(fontSize = rootSize, fontWeight = FontWeight.SemiBold, color = chartInk)) {
+                                        withStyle(SpanStyle(fontFamily = chordFont, fontSize = rootSize, fontWeight = FontWeight.Bold, color = chartInk)) {
                                             append(root)
                                         }
                                         if (qual.isNotEmpty()) {
-                                            withStyle(
-                                                SpanStyle(
-                                                    fontSize = qualSize,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = chartInk,
-                                                    baselineShift = BaselineShift(-0.08f)
-                                                )
-                                            ) {
+                                            withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.06f))) {
                                                 append(qual)
                                             }
                                         }
@@ -246,13 +175,7 @@ fun MeasureCell(
                                     softWrap = false
                                 )
                                 if (bass != null) {
-                                    Text(
-                                        text = "/$bass",
-                                        fontSize = bassSize,
-                                        color = chartInk,
-                                        fontWeight = FontWeight.Medium,
-                                        lineHeight = bassSize
-                                    )
+                                    Text("/$bass", fontFamily = chordFont, fontSize = bassSize, color = chartInk, fontWeight = FontWeight.Normal, lineHeight = bassSize)
                                 }
                             }
                         }
@@ -262,39 +185,21 @@ fun MeasureCell(
 
             if (annotations.isNotEmpty() || isEditMode) {
                 val slotsCount = defaultBeats.coerceIn(2, 6)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(30.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().height(30.dp)) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         for (slot in 0 until slotsCount) {
                             val ann = annotations.find { it.slotIndex == slot }
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .then(
-                                        if (isEditMode) {
-                                            Modifier
-                                                .padding(1.dp)
-                                                .background(
-                                                    accentColor.copy(alpha = 0.16f),
-                                                    RoundedCornerShape(4.dp)
-                                                )
-                                                .clickable { onSlotClick(slot) }
-                                        } else Modifier
-                                    ),
+                                modifier = Modifier.weight(1f).fillMaxHeight().then(
+                                    if (isEditMode) {
+                                        Modifier.padding(1.dp).background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp)).clickable { onSlotClick(slot) }
+                                    } else Modifier
+                                ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (ann != null) {
                                     val dot = if (ann.hasDot) "\uE1E7" else ""
-                                    Text(
-                                        text = "${ann.symbolType.smuflChar}$dot",
-                                        fontFamily = BravuraFontFamily,
-                                        fontSize = 21.sp,
-                                        color = accentColor
-                                    )
+                                    Text("${ann.symbolType.smuflChar}$dot", fontFamily = BravuraFontFamily, fontSize = 21.sp, color = accentColor)
                                 }
                             }
                         }
@@ -324,9 +229,5 @@ private fun splitChordParts(chordText: String): Triple<String, String, String?> 
     val mainPart = slashParts[0]
     val bassPart = slashParts.getOrNull(1)
     val match = Regex("^([A-G][#b]?)(.*)$").find(mainPart)
-    return if (match != null) {
-        Triple(match.groupValues[1], match.groupValues[2], bassPart)
-    } else {
-        Triple(mainPart, "", bassPart)
-    }
+    return if (match != null) Triple(match.groupValues[1], match.groupValues[2], bassPart) else Triple(mainPart, "", bassPart)
 }
