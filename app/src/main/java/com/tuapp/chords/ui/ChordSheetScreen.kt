@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -22,11 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuapp.chords.R
-import com.tuapp.chords.data.AppSettings
-import com.tuapp.chords.data.ChartFontStyle
-import com.tuapp.chords.data.MeasureAnnotationEntity
-import com.tuapp.chords.data.MusicSymbolType
-import com.tuapp.chords.data.ReadingTheme
+import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.ParsedMeasure
 import com.tuapp.chords.parser.ParsedSong
 import kotlin.math.abs
@@ -42,11 +39,7 @@ val ModernChordFont = FontFamily(
 
 val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
 
-data class KeyChoice(
-    val label: String,
-    val semitoneFromC: Int,
-    val fifths: Int
-)
+data class KeyChoice(val label: String, val semitoneFromC: Int, val fifths: Int)
 
 private val MajorKeys = listOf(
     KeyChoice("C", 0, 0),   KeyChoice("Db", 1, -5), KeyChoice("D", 2, 2),   KeyChoice("Eb", 3, -3),
@@ -65,6 +58,7 @@ private val MinorKeys = listOf(
 fun ChordSheetScreen(
     song: ParsedSong,
     annotations: List<MeasureAnnotationEntity>,
+    measureGrids: List<MeasureGridEntity>,
     settings: AppSettings,
     initialTransposeSemitones: Int,
     initialTargetFifths: Int?,
@@ -72,25 +66,23 @@ fun ChordSheetScreen(
     onBack: () -> Unit,
     onSaveTranspose: (semitones: Int, targetFifths: Int) -> Unit,
     onSaveAnnotation: (measureNumber: Int, slotIndex: Int, symbol: MusicSymbolType, hasDot: Boolean, hasTie: Boolean) -> Unit,
-    onDeleteAnnotation: (measureNumber: Int, slotIndex: Int) -> Unit
+    onDeleteAnnotation: (measureNumber: Int, slotIndex: Int) -> Unit,
+    onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit
 ) {
-    var transposeSemitones by remember(song.title, initialTransposeSemitones) {
-        mutableIntStateOf(initialTransposeSemitones)
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
     }
-    var activeFifths by remember(song.title, initialTargetFifths) {
-        mutableIntStateOf(initialTargetFifths ?: song.originalFifths)
-    }
+
+    var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
+    var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
 
     var showTransposeSheet by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    val activeChordFont = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) {
-        HandwrittenChordFont
-    } else {
-        ModernChordFont
-    }
-
+    val activeChordFont = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) HandwrittenChordFont else ModernChordFont
     val isDark = settings.theme == ReadingTheme.DARK_STAGE
     val chartBg = if (isDark) Color(0xFF000000) else Color(0xFFF6F1E7)
     val chartInk = if (isDark) Color(0xFFF3F3F5) else Color(0xFF23201B)
@@ -98,9 +90,7 @@ fun ChordSheetScreen(
     val accentColor = if (isDark) Color(0xFF64B5F6) else Color(0xFF1E5F9E)
 
     val keyList = if (song.isMinor) MinorKeys else MajorKeys
-    val originalKey = remember(song) {
-        keyList.minByOrNull { abs(it.fifths - song.originalFifths) } ?: keyList.first()
-    }
+    val originalKey = remember(song) { keyList.minByOrNull { abs(it.fifths - song.originalFifths) } ?: keyList.first() }
     val currentKeyLabel = remember(activeFifths, transposeSemitones, song.isMinor) {
         val targetSemi = ((originalKey.semitoneFromC + transposeSemitones) % 12 + 12) % 12
         keyList.firstOrNull { it.semitoneFromC == targetSemi && it.fifths == activeFifths }?.label
@@ -109,27 +99,21 @@ fun ChordSheetScreen(
     }
 
     val annotationsByMeasure = remember(annotations) { annotations.groupBy { it.measureNumber } }
+    val gridsByMeasure = remember(measureGrids) { measureGrids.associate { it.measureNumber to it.slotCount } }
     val measureRows = remember(song.measures) { buildMeasureRows(song.measures) }
+    val defaultSlots = song.beatsPerMeasure.coerceIn(2, 12)
 
     Scaffold(
         containerColor = chartBg,
         contentColor = chartInk,
         topBar = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(chartBg)
-                    .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                modifier = Modifier.fillMaxWidth().background(chartBg).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = chartMuted)
                     }
-
                     Text(
                         text = song.title,
                         modifier = Modifier.weight(1f),
@@ -141,7 +125,6 @@ fun ChordSheetScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
                     TextButton(
                         onClick = { showTransposeSheet = true },
                         contentPadding = PaddingValues(horizontal = 6.dp),
@@ -151,53 +134,24 @@ fun ChordSheetScreen(
                         Spacer(Modifier.width(3.dp))
                         Text(currentKeyLabel, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
-
                     IconButton(onClick = { isEditMode = !isEditMode }, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "Anotar",
-                            tint = if (isEditMode) accentColor else chartMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Default.Edit, contentDescription = "Anotar", tint = if (isEditMode) accentColor else chartMuted, modifier = Modifier.size(18.dp))
                     }
                 }
 
                 val leftInfo = buildString {
                     if (song.style.isNotBlank()) append("(${song.style})")
-                    if (song.tempo != null) {
-                        if (isNotEmpty()) append(" ")
-                        append("♩=${song.tempo}")
-                    }
-                    if (setlistPositionLabel != null) {
-                        if (isNotEmpty()) append("  •  ")
-                        append(setlistPositionLabel)
-                    }
+                    if (song.tempo != null) { if (isNotEmpty()) append(" "); append("♩=${song.tempo}") }
+                    if (setlistPositionLabel != null) { if (isNotEmpty()) append("  •  "); append(setlistPositionLabel) }
                 }
                 if (leftInfo.isNotBlank() || song.composer.isNotBlank()) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = leftInfo,
-                            color = chartMuted,
-                            fontFamily = activeChordFont,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Text(leftInfo, color = chartMuted, fontFamily = activeChordFont, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (song.composer.isNotBlank()) {
-                            Text(
-                                text = song.composer,
-                                color = chartMuted,
-                                fontFamily = activeChordFont,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(song.composer, color = chartMuted, fontFamily = activeChordFont, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -207,14 +161,11 @@ fun ChordSheetScreen(
             if (isEditMode) {
                 Surface(color = accentColor.copy(alpha = 0.2f)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Modo Anotación: pulsa cualquier pulso", color = chartInk, fontSize = 13.sp)
+                        Text("Modo Anotación: toca arriba de un compás", color = chartInk, fontSize = 13.sp)
                         IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(24.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = chartInk)
                         }
@@ -224,28 +175,22 @@ fun ChordSheetScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(chartBg)
-                .padding(padding)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxSize().background(chartBg).padding(padding).padding(horizontal = 6.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(measureRows) { rowIndex, rowMeasures ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     for (col in 0 until 4) {
                         val measure = rowMeasures.getOrNull(col)
                         if (measure != null) {
+                            val slots = gridsByMeasure[measure.number] ?: defaultSlots
                             MeasureCell(
                                 measure = measure,
                                 isFirstColumn = (col == 0),
                                 isFirstMeasureOverall = (rowIndex == 0 && col == 0),
                                 defaultBeats = song.beatsPerMeasure,
                                 defaultBeatType = song.beatType,
+                                slotCount = slots,
                                 transposeSemitones = transposeSemitones,
                                 targetFifths = activeFifths,
                                 annotations = annotationsByMeasure[measure.number].orEmpty(),
@@ -255,12 +200,8 @@ fun ChordSheetScreen(
                                 chartInk = chartInk,
                                 chartMuted = chartMuted,
                                 accentColor = accentColor,
-                                onSlotClick = { slotIdx ->
-                                    if (isEditMode) editingSlot = measure.number to slotIdx
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
+                                onSlotClick = { slotIdx -> if (isEditMode) editingSlot = measure.number to slotIdx },
+                                modifier = Modifier.weight(1f).fillMaxHeight()
                             )
                         } else {
                             Spacer(modifier = Modifier.weight(1f))
@@ -279,33 +220,32 @@ fun ChordSheetScreen(
             activeKeyLabel = currentKeyLabel,
             onSelectKey = { chosen ->
                 val shift = ((chosen.semitoneFromC - originalKey.semitoneFromC) % 12 + 12) % 12
-                transposeSemitones = shift
-                activeFifths = chosen.fifths
-                onSaveTranspose(shift, chosen.fifths)
-                showTransposeSheet = false
+                transposeSemitones = shift; activeFifths = chosen.fifths
+                onSaveTranspose(shift, chosen.fifths); showTransposeSheet = false
             },
             onResetOriginal = {
-                transposeSemitones = 0
-                activeFifths = song.originalFifths
-                onSaveTranspose(0, song.originalFifths)
-                showTransposeSheet = false
+                transposeSemitones = 0; activeFifths = song.originalFifths
+                onSaveTranspose(0, song.originalFifths); showTransposeSheet = false
             },
             onDismiss = { showTransposeSheet = false }
         )
     }
 
     editingSlot?.let { (measureNum, slotIdx) ->
-        val existing = annotationsByMeasure[measureNum]?.find { it.slotIndex == slotIdx }
+        val currentSlots = gridsByMeasure[measureNum] ?: defaultSlots
+        val measureAnns = annotationsByMeasure[measureNum].orEmpty()
         AnnotationPickerSheet(
             measureNumber = measureNum,
-            slotIndex = slotIdx,
-            existingAnnotation = existing,
-            onConfirm = { symbol, hasDot, hasTie ->
-                onSaveAnnotation(measureNum, slotIdx, symbol, hasDot, hasTie)
+            initialSlotIndex = slotIdx,
+            currentSlotCount = currentSlots,
+            annotationsInMeasure = measureAnns,
+            onChangeSlotCount = { newCount -> onChangeMeasureSlots(measureNum, newCount) },
+            onConfirm = { targetSlot, symbol, hasDot, hasTie ->
+                onSaveAnnotation(measureNum, targetSlot, symbol, hasDot, hasTie)
                 editingSlot = null
             },
-            onDelete = {
-                onDeleteAnnotation(measureNum, slotIdx)
+            onDelete = { targetSlot ->
+                onDeleteAnnotation(measureNum, targetSlot)
                 editingSlot = null
             },
             onDismiss = { editingSlot = null }
@@ -317,15 +257,9 @@ private fun buildMeasureRows(measures: List<ParsedMeasure>): List<List<ParsedMea
     val rows = mutableListOf<List<ParsedMeasure>>()
     var current = mutableListOf<ParsedMeasure>()
     for (m in measures) {
-        if (m.startsNewLine && current.isNotEmpty()) {
-            rows.add(current)
-            current = mutableListOf()
-        }
+        if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
         current.add(m)
-        if (current.size == 4) {
-            rows.add(current)
-            current = mutableListOf()
-        }
+        if (current.size == 4) { rows.add(current); current = mutableListOf() }
     }
     if (current.isNotEmpty()) rows.add(current)
     return rows
