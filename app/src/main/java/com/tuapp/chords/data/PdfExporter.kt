@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.core.content.res.ResourcesCompat
 import com.tuapp.chords.R
 import com.tuapp.chords.parser.ChordTransposer
+import com.tuapp.chords.parser.MeasureRepeatMode
 import com.tuapp.chords.parser.MusicXmlParser
 import com.tuapp.chords.parser.ParsedMeasure
 import com.tuapp.chords.parser.ParsedSong
@@ -55,21 +56,13 @@ object PdfExporter {
                         .associate { it.measureNumber to it.slotCount }
 
                     pageNum = drawSongPages(
-                        pdf = pdf,
-                        startPageNum = pageNum,
-                        song = parsed,
-                        annotations = annotations,
-                        grids = grids,
-                        shift = entry.transposeSemitones,
-                        targetFifths = entry.targetFifths ?: parsed.originalFifths,
-                        chordTf = chordTypeface,
-                        bravuraTf = bravuraTypeface
+                        pdf, pageNum, parsed, annotations, grids,
+                        entry.transposeSemitones, entry.targetFifths ?: parsed.originalFifths,
+                        chordTypeface, bravuraTypeface
                     )
                 }
-
-                context.contentResolver.openOutputStream(outputUri)?.use { out ->
-                    pdf.writeTo(out)
-                } ?: throw IllegalStateException("No se pudo guardar el PDF")
+                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
+                    ?: throw IllegalStateException("No se pudo guardar el PDF")
             } finally {
                 pdf.close()
             }
@@ -108,24 +101,13 @@ object PdfExporter {
 
             for (col in 0 until 4) {
                 val m = row.getOrNull(col) ?: continue
-                val x = MARGIN_X + col * cellW
                 drawMeasure(
-                    canvas = canvas,
-                    m = m,
-                    x = x,
-                    y = y,
-                    w = cellW,
-                    h = rowH,
-                    isFirstCol = (col == 0),
-                    isFirstOverall = (rIdx == 0 && col == 0),
-                    defaultBeats = song.beatsPerMeasure,
-                    defaultBeatType = song.beatType,
-                    shift = shift,
-                    targetFifths = targetFifths,
-                    anns = annByMeasure[m.number].orEmpty(),
-                    slotCount = grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
-                    chordTf = chordTf,
-                    bravuraTf = bravuraTf
+                    canvas, m, MARGIN_X + col * cellW, y, cellW, rowH,
+                    col == 0, rIdx == 0 && col == 0,
+                    song.beatsPerMeasure, song.beatType, shift, targetFifths,
+                    annByMeasure[m.number].orEmpty(), hasAnyAnn,
+                    grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
+                    chordTf, bravuraTf
                 )
             }
             y += rowH + 8f
@@ -139,9 +121,7 @@ object PdfExporter {
         val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = tf; textSize = 19f; color = Color.BLACK; textAlign = Paint.Align.CENTER; isFakeBoldText = true
         }
-        val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = tf; textSize = 11f; color = Color.DKGRAY
-        }
+        val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 11f; color = Color.DKGRAY }
         canvas.drawText(song.title, PAGE_W / 2f, MARGIN_TOP + 14f, titleP)
         val leftMeta = buildString {
             if (song.style.isNotBlank()) append("(${song.style})")
@@ -157,42 +137,32 @@ object PdfExporter {
     }
 
     private fun drawMeasure(
-        canvas: Canvas,
-        m: ParsedMeasure,
-        x: Float,
-        y: Float,
-        w: Float,
-        h: Float,
-        isFirstCol: Boolean,
-        isFirstOverall: Boolean,
-        defaultBeats: Int,
-        defaultBeatType: Int,
-        shift: Int,
-        targetFifths: Int,
-        anns: List<MeasureAnnotationEntity>,
-        slotCount: Int,
-        chordTf: Typeface,
-        bravuraTf: Typeface
+        canvas: Canvas, m: ParsedMeasure, x: Float, y: Float, w: Float, h: Float,
+        isFirstCol: Boolean, isFirstOverall: Boolean, defaultBeats: Int, defaultBeatType: Int,
+        shift: Int, targetFifths: Int, anns: List<MeasureAnnotationEntity>, reserveAnn: Boolean,
+        slotCount: Int, chordTf: Typeface, bravuraTf: Typeface
     ) {
-        val barTop = y + (if (anns.isNotEmpty()) 26f else 12f)
+        val barTop = y + (if (reserveAnn) 28f else 12f)
         val barBot = y + h - 4f
         val midY = (barTop + barBot) / 2f
-        val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 1.2f }
-        val thickP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 3f }
+        val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 1.2f; strokeCap = Paint.Cap.ROUND }
+        val thickP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 2.8f }
         val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.FILL }
 
+        val timeSig = m.timeSignatureChange ?: if (isFirstOverall) (defaultBeats to defaultBeatType) else null
+        val rStartX = if (timeSig != null) x + 15f else x + 1.5f
         when {
             m.repeatStart -> {
-                canvas.drawLine(x + 1.5f, barTop, x + 1.5f, barBot, thickP)
-                canvas.drawLine(x + 5.5f, barTop, x + 5.5f, barBot, lineP)
-                canvas.drawCircle(x + 10.5f, midY - 4f, 1.8f, dotP)
-                canvas.drawCircle(x + 10.5f, midY + 4f, 1.8f, dotP)
+                canvas.drawLine(rStartX, barTop, rStartX, barBot, thickP)
+                canvas.drawLine(rStartX + 4f, barTop, rStartX + 4f, barBot, lineP)
+                canvas.drawCircle(rStartX + 8.5f, midY - 4f, 1.8f, dotP)
+                canvas.drawCircle(rStartX + 8.5f, midY + 4f, 1.8f, dotP)
             }
             m.doubleBarStart -> {
-                canvas.drawLine(x + 1f, barTop, x + 1f, barBot, lineP)
-                canvas.drawLine(x + 4.5f, barTop, x + 4.5f, barBot, lineP)
+                canvas.drawLine(rStartX, barTop, rStartX, barBot, lineP)
+                canvas.drawLine(rStartX + 3.5f, barTop, rStartX + 3.5f, barBot, lineP)
             }
-            isFirstCol -> canvas.drawLine(x + 1f, barTop, x + 1f, barBot, lineP)
+            isFirstCol && timeSig == null -> canvas.drawLine(x + 1f, barTop, x + 1f, barBot, lineP)
         }
 
         val rx = x + w - 1f
@@ -200,17 +170,11 @@ object PdfExporter {
             m.repeatEnd -> {
                 canvas.drawLine(rx, barTop, rx, barBot, thickP)
                 canvas.drawLine(rx - 4f, barTop, rx - 4f, barBot, lineP)
-                canvas.drawCircle(rx - 9f, midY - 4f, 1.8f, dotP)
-                canvas.drawCircle(rx - 9f, midY + 4f, 1.8f, dotP)
+                canvas.drawCircle(rx - 8.5f, midY - 4f, 1.8f, dotP)
+                canvas.drawCircle(rx - 8.5f, midY + 4f, 1.8f, dotP)
             }
-            m.finalBarEnd -> {
-                canvas.drawLine(rx, barTop, rx, barBot, thickP)
-                canvas.drawLine(rx - 4f, barTop, rx - 4f, barBot, lineP)
-            }
-            m.doubleBarEnd -> {
-                canvas.drawLine(rx - 3.5f, barTop, rx - 3.5f, barBot, lineP)
-                canvas.drawLine(rx, barTop, rx, barBot, lineP)
-            }
+            m.finalBarEnd -> { canvas.drawLine(rx, barTop, rx, barBot, thickP); canvas.drawLine(rx - 4f, barTop, rx - 4f, barBot, lineP) }
+            m.doubleBarEnd -> { canvas.drawLine(rx - 3.5f, barTop, rx - 3.5f, barBot, lineP); canvas.drawLine(rx, barTop, rx, barBot, lineP) }
             else -> canvas.drawLine(rx, barTop, rx, barBot, lineP)
         }
 
@@ -219,20 +183,14 @@ object PdfExporter {
         if (m.rehearsalMark != null) {
             val tw = badgeP.measureText(m.rehearsalMark) + 6f
             canvas.drawRect(topCursorX, y, topCursorX + tw, y + 11f, dotP)
-            badgeP.color = Color.WHITE
-            canvas.drawText(m.rehearsalMark, topCursorX + 3f, y + 9f, badgeP)
-            badgeP.color = Color.BLACK
-            topCursorX += tw + 4f
+            badgeP.color = Color.WHITE; canvas.drawText(m.rehearsalMark, topCursorX + 3f, y + 9f, badgeP)
+            badgeP.color = Color.BLACK; topCursorX += tw + 4f
         }
         if (m.endingNumber != null) {
             canvas.drawLine(x + 1f, barTop - 3f, x + w * 0.65f, barTop - 3f, lineP)
-            canvas.drawText("${m.endingNumber}.", topCursorX, y + 9f, badgeP)
-            topCursorX += 14f
+            canvas.drawText("${m.endingNumber}.", topCursorX, y + 9f, badgeP); topCursorX += 14f
         }
-        if (m.staffText != null) {
-            badgeP.color = Color.DKGRAY
-            canvas.drawText(m.staffText, topCursorX, y + 9f, badgeP)
-        }
+        if (m.staffText != null) { badgeP.color = Color.DKGRAY; canvas.drawText(m.staffText, topCursorX, y + 9f, badgeP) }
 
         if (anns.isNotEmpty()) {
             val noteP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTf; textSize = 14f; color = Color.rgb(21, 101, 192); textAlign = Paint.Align.CENTER }
@@ -242,39 +200,57 @@ object PdfExporter {
             anns.forEach { ann ->
                 val cx = innerL + (ann.slotIndex + 0.5f) * slotW
                 val dot = if (ann.hasDot) "\uE1E7" else ""
-                canvas.drawText("${ann.symbolType.smuflChar}$dot", cx, y + 22f, noteP)
+                canvas.drawText("${ann.symbolType.smuflChar}$dot", cx, y + 23f, noteP)
                 if (ann.hasTieToNext) {
                     val path = Path().apply {
-                        moveTo(cx + 2f, y + 24f)
-                        quadTo(cx + slotW * 0.5f, y + 30f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), y + 24f)
+                        moveTo(cx + 2f, y + 25f); quadTo(cx + slotW * 0.5f, y + 31f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), y + 25f)
                     }
                     canvas.drawPath(path, tieP)
                 }
             }
         }
 
-        val leftPad = if (m.repeatStart) 15f else if (m.doubleBarStart) 8f else 6f
-        val rightPad = if (m.repeatEnd) 14f else 6f
-        var contentX = x + leftPad
-        val timeSig = m.timeSignatureChange ?: if (isFirstOverall) (defaultBeats to defaultBeatType) else null
         if (timeSig != null) {
             val tsP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 11f; color = Color.BLACK; isFakeBoldText = true }
-            canvas.drawText("${timeSig.first}", contentX, midY - 1f, tsP)
-            canvas.drawText("${timeSig.second}", contentX, midY + 9f, tsP)
-            contentX += 13f
+            canvas.drawText("${timeSig.first}", x + 3f, midY - 1f, tsP)
+            canvas.drawText("${timeSig.second}", x + 3f, midY + 9f, tsP)
         }
 
-        val chords = m.chords.map { ChordTransposer.transposeChord(it.chord, shift, targetFifths) }
-        val chP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; color = Color.BLACK; isFakeBoldText = true }
-        if (m.isMeasureRepeat || chords.isEmpty()) {
-            chP.textSize = 15f; chP.textAlign = Paint.Align.CENTER; chP.color = Color.GRAY
-            canvas.drawText("%", x + w / 2f, midY + 5f, chP)
-        } else {
-            chP.textSize = when { chords.size >= 3 -> 11f; chords.size == 2 -> 14f; else -> 17f }
-            val availW = (x + w - rightPad) - contentX
-            val step = availW / chords.size
-            chords.forEachIndexed { idx, txt ->
-                canvas.drawText(txt, contentX + idx * step, midY + 5f, chP)
+        val slashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND }
+        when (m.repeatMode) {
+            MeasureRepeatMode.ONE_BAR -> {
+                val cx = x + w / 2f
+                canvas.drawLine(cx - 4.5f, midY + 5.5f, cx + 4.5f, midY - 5.5f, slashP)
+                canvas.drawCircle(cx - 4.5f, midY - 2.5f, 1.6f, dotP)
+                canvas.drawCircle(cx + 4.5f, midY + 2.5f, 1.6f, dotP)
+            }
+            MeasureRepeatMode.TWO_BAR_SECOND -> {
+                val cx = if (isFirstCol) x + w / 2f else x
+                canvas.drawLine(cx - 5.5f, midY + 6f, cx + 1f, midY - 6f, slashP)
+                canvas.drawLine(cx - 1f, midY + 6f, cx + 5.5f, midY - 6f, slashP)
+                canvas.drawCircle(cx - 6f, midY - 2.5f, 1.6f, dotP)
+                canvas.drawCircle(cx + 6f, midY + 2.5f, 1.6f, dotP)
+            }
+            MeasureRepeatMode.TWO_BAR_FIRST -> {}
+            MeasureRepeatMode.NONE -> {
+                val chords = m.chords.map { ChordTransposer.transposeChord(it.chord, shift, targetFifths) }
+                if (chords.isNotEmpty()) {
+                    val leftPad = when {
+                        timeSig != null && (m.repeatStart || m.doubleBarStart) -> 29f
+                        timeSig != null -> 18f
+                        m.repeatStart -> 15f
+                        m.doubleBarStart -> 9f
+                        else -> 6f
+                    }
+                    val rightPad = if (m.repeatEnd) 14f else 6f
+                    val chP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = chordTf; color = Color.BLACK; isFakeBoldText = true
+                        textSize = when { chords.size >= 3 -> 12f; chords.size == 2 -> 15f; else -> 19f }
+                    }
+                    val availW = (x + w - rightPad) - (x + leftPad)
+                    val step = availW / chords.size
+                    chords.forEachIndexed { idx, txt -> canvas.drawText(txt, x + leftPad + idx * step, midY + 5.5f, chP) }
+                }
             }
         }
     }
