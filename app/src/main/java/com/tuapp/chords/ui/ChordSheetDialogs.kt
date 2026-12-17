@@ -87,7 +87,7 @@ fun AnnotationPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -102,7 +102,6 @@ fun AnnotationPickerSheet(
                 }
             }
 
-            // Selector de subdivisión: 3, 4, 6, 8, 9, 12 casillas
             Text("Subdivisión del compás:", style = MaterialTheme.typography.labelLarge)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 subdivisionOptions.forEach { count ->
@@ -120,7 +119,6 @@ fun AnnotationPickerSheet(
                 }
             }
 
-            // Selector cómodo de casilla (útil cuando hay 8, 9 o 12 casillas)
             Text("Casilla del compás:", style = MaterialTheme.typography.labelLarge)
             (0 until slotCount).toList().chunked(6).forEach { rowSlots ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -142,8 +140,8 @@ fun AnnotationPickerSheet(
                 }
             }
 
-            MusicSymbolType.entries.chunked(4).forEach { rowSymbols ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MusicSymbolType.entries.chunked(5).forEach { rowSymbols ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowSymbols.forEach { sym ->
                         val isSelected = sym == selectedSymbol
                         Surface(
@@ -153,9 +151,9 @@ fun AnnotationPickerSheet(
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                         ) {
-                            Column(modifier = Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(sym.smuflChar, fontFamily = BravuraFontFamily, fontSize = 26.sp)
-                                Text(sym.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(sym.smuflChar, fontFamily = BravuraFontFamily, fontSize = 24.sp)
+                                Text(sym.label, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
