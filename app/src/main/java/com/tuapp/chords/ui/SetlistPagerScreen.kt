@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.tuapp.chords.data.AppDatabase
 import com.tuapp.chords.data.AppSettings
+import com.tuapp.chords.data.MeasureGridEntity
 import com.tuapp.chords.data.SetlistSongDetail
 import com.tuapp.chords.parser.MusicXmlParser
 import com.tuapp.chords.parser.ParsedSong
@@ -44,14 +45,16 @@ fun SetlistPagerScreen(
         val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
             value = withContext(Dispatchers.IO) {
                 val file = File(songEntity.localXmlPath)
-                if (file.exists()) {
-                    MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first
-                } else null
+                if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
             }
         }
 
         val annotations by database.annotationDao()
             .observeAnnotationsForSong(songEntity.id)
+            .collectAsState(initial = emptyList())
+
+        val measureGrids by database.measureGridDao()
+            .observeGridsForSong(songEntity.id)
             .collectAsState(initial = emptyList())
 
         val currentParsed = parsedSong
@@ -63,6 +66,7 @@ fun SetlistPagerScreen(
             ChordSheetScreen(
                 song = currentParsed,
                 annotations = annotations,
+                measureGrids = measureGrids,
                 settings = settings,
                 initialTransposeSemitones = setlistItem.transposeSemitones,
                 initialTargetFifths = setlistItem.targetFifths,
@@ -70,28 +74,23 @@ fun SetlistPagerScreen(
                 onBack = onBack,
                 onSaveTranspose = { semitones, fifths ->
                     scope.launch(Dispatchers.IO) {
-                        database.setlistDao().updateItemTranspose(
-                            itemId = setlistItem.id,
-                            semitones = semitones,
-                            targetFifths = fifths
-                        )
+                        database.setlistDao().updateItemTranspose(setlistItem.id, semitones, fifths)
                     }
                 },
                 onSaveAnnotation = { measureNum, slotIdx, symbol, hasDot, hasTie ->
                     scope.launch(Dispatchers.IO) {
-                        database.annotationDao().upsertAnnotation(
-                            songId = songEntity.id,
-                            measureNumber = measureNum,
-                            slotIndex = slotIdx,
-                            symbolType = symbol,
-                            hasDot = hasDot,
-                            hasTie = hasTie
-                        )
+                        database.annotationDao().upsertAnnotation(songEntity.id, measureNum, slotIdx, symbol, hasDot, hasTie)
                     }
                 },
                 onDeleteAnnotation = { measureNum, slotIdx ->
                     scope.launch(Dispatchers.IO) {
                         database.annotationDao().deleteSlot(songEntity.id, measureNum, slotIdx)
+                    }
+                },
+                onChangeMeasureSlots = { measureNum, slotCount ->
+                    scope.launch(Dispatchers.IO) {
+                        database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, measureNum, slotCount))
+                        database.annotationDao().trimSlotsAbove(songEntity.id, measureNum, slotCount)
                     }
                 }
             )
