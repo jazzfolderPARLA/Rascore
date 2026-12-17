@@ -24,6 +24,7 @@ fun HomeScreen(
     isImporting: Boolean,
     onOpenSong: (SongEntity) -> Unit,
     onOpenSetlist: (SetlistEntity) -> Unit,
+    onOpenSettings: () -> Unit,
     onImportFilesClick: () -> Unit,
     onImportFolderClick: () -> Unit
 ) {
@@ -53,6 +54,9 @@ fun HomeScreen(
                         Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Importar")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Ajustes")
                     }
                 }
             )
