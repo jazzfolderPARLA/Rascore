@@ -91,7 +91,7 @@ object PdfExporter {
 
         rows.forEachIndexed { rIdx, row ->
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
-            val rowH = if (hasAnyAnn) 74f else 54f
+            val rowH = if (hasAnyAnn) 76f else 58f
             if (y + rowH > PAGE_H - MARGIN_BOT) {
                 pdf.finishPage(page)
                 page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
@@ -119,9 +119,9 @@ object PdfExporter {
 
     private fun drawHeader(canvas: Canvas, song: ParsedSong, tf: Typeface): Float {
         val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = tf; textSize = 19f; color = Color.BLACK; textAlign = Paint.Align.CENTER; isFakeBoldText = true
+            typeface = tf; textSize = 20f; color = Color.BLACK; textAlign = Paint.Align.CENTER; isFakeBoldText = true
         }
-        val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 11f; color = Color.DKGRAY }
+        val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 11.5f; color = Color.DKGRAY }
         canvas.drawText(song.title, PAGE_W / 2f, MARGIN_TOP + 14f, titleP)
         val leftMeta = buildString {
             if (song.style.isNotBlank()) append("(${song.style})")
@@ -198,14 +198,10 @@ object PdfExporter {
         if (m.staffText != null) {
             if (m.staffText.contains("𝄋")) {
                 val segP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTf; textSize = 11f; color = Color.BLACK }
-                canvas.drawText("\uE047", topCursorX, y + 10f, segP)
-                topCursorX += 10f
+                canvas.drawText("\uE047", topCursorX, y + 10f, segP); topCursorX += 10f
             }
             val cleanTxt = m.staffText.replace("𝄋", "").trim()
-            if (cleanTxt.isNotEmpty()) {
-                badgeP.color = Color.DKGRAY
-                canvas.drawText(cleanTxt, topCursorX, y + 9f, badgeP)
-            }
+            if (cleanTxt.isNotEmpty()) { badgeP.color = Color.DKGRAY; canvas.drawText(cleanTxt, topCursorX, y + 9f, badgeP) }
         }
 
         if (anns.isNotEmpty()) {
@@ -218,18 +214,16 @@ object PdfExporter {
                 val dot = if (ann.hasDot) "\uE1E7" else ""
                 canvas.drawText("${ann.symbolType.smuflChar}$dot", cx, y + 23f, noteP)
                 if (ann.hasTieToNext) {
-                    val path = Path().apply {
-                        moveTo(cx + 2f, y + 25f); quadTo(cx + slotW * 0.5f, y + 31f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), y + 25f)
-                    }
+                    val path = Path().apply { moveTo(cx + 2f, y + 25f); quadTo(cx + slotW * 0.5f, y + 31f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), y + 25f) }
                     canvas.drawPath(path, tieP)
                 }
             }
         }
 
         if (timeSig != null) {
-            val tsP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 11f; color = Color.BLACK; isFakeBoldText = true }
+            val tsP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 12f; color = Color.BLACK; isFakeBoldText = true }
             canvas.drawText("${timeSig.first}", x + 3f, midY - 1f, tsP)
-            canvas.drawText("${timeSig.second}", x + 3f, midY + 9f, tsP)
+            canvas.drawText("${timeSig.second}", x + 3f, midY + 10f, tsP)
         }
 
         val slashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND }
@@ -251,8 +245,8 @@ object PdfExporter {
             MeasureRepeatMode.NONE -> {
                 val chords = m.chords.map { ChordTransposer.transposeChord(it.chord, shift, targetFifths) }
                 if (chords.isEmpty()) {
-                    val ncP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 13f; color = Color.GRAY; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
-                    canvas.drawText("N.C.", x + w / 2f, midY + 4.5f, ncP)
+                    val ncP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 14f; color = Color.GRAY; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+                    canvas.drawText("N.C.", x + w / 2f, midY + 5f, ncP)
                 } else {
                     val leftPad = when {
                         timeSig != null && (m.repeatStart || m.doubleBarStart) -> if (twoDigit) 33f else 29f
@@ -263,12 +257,12 @@ object PdfExporter {
                     }
                     val rightPad = if (m.repeatEnd) 14f else 6f
                     val chP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = chordTf; color = Color.BLACK; isFakeBoldText = true
-                        textSize = when { chords.size >= 4 -> 10.5f; chords.size == 3 -> 12f; chords.size == 2 -> 15f; else -> 19f }
+                        typeface = chordTf; color = Color.BLACK; isFakeBoldText = true; textScaleX = 0.72f
+                        textSize = when { chords.size >= 4 -> 13f; chords.size == 3 -> 15.5f; chords.size == 2 -> 19.5f; else -> 25f }
                     }
                     val availW = (x + w - rightPad) - (x + leftPad)
                     val step = availW / chords.size
-                    chords.forEachIndexed { idx, txt -> canvas.drawText(txt, x + leftPad + idx * step, midY + 5.5f, chP) }
+                    chords.forEachIndexed { idx, txt -> canvas.drawText(txt, x + leftPad + idx * step, midY + 8.5f, chP) }
                 }
             }
         }
