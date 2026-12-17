@@ -16,12 +16,18 @@ data class ParsedMeasure(
     val chords: List<TimedChord>,
     val rehearsalMark: String? = null,
     val repeatStart: Boolean = false,
-    val repeatEnd: Boolean = false
+    val repeatEnd: Boolean = false,
+    val doubleBarEnd: Boolean = false,
+    val finalBarEnd: Boolean = false,
+    val endingNumber: String? = null,
+    val timeSignatureChange: Pair<Int, Int>? = null
 )
 
 data class ParsedSong(
     val title: String,
     val composer: String,
+    val style: String = "",
+    val tempo: Int? = null,
     val originalFifths: Int,
     val isMinor: Boolean,
     val beatsPerMeasure: Int,
@@ -92,24 +98,28 @@ object MusicXmlParser {
 
         var title = ""
         var composer = ""
+        var style = ""
+        var tempo: Int? = null
         var originalFifths = 0
         var isMinor = false
         var beats = 4
         var beatType = 4
         var divisions = 1
         var firstPartParsed = false
+        var firstTimeCaptured = false
 
         val measures = mutableListOf<ParsedMeasure>()
 
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "work-title" -> if (title.isBlank()) title = parser.nextText().trim()
-                    "movement-title" -> if (title.isBlank()) title = parser.nextText().trim()
+                    "work-title" -> if (title.isBlank()) title = cleanText(parser.nextText())
+                    "movement-title" -> if (title.isBlank()) title = cleanText(parser.nextText())
                     "creator" -> {
-                        if (parser.getAttributeValue(null, "type") == "composer") {
-                            composer = parser.nextText().trim()
-                        }
+                        val type = parser.getAttributeValue(null, "type")
+                        val value = cleanText(parser.nextText())
+                        if (type == "composer" && composer.isBlank()) composer = value
+                        else if (type == "arranger" && style.isBlank()) style = value
                     }
                     "part" -> {
                         if (!firstPartParsed) {
@@ -120,8 +130,17 @@ object MusicXmlParser {
                                     if (div != null) divisions = div
                                     if (fifths != null) originalFifths = fifths
                                     if (minor != null) isMinor = minor
-                                    if (b != null) beats = b
-                                    if (bt != null) beatType = bt
+                                    if (b != null && bt != null) {
+                                        if (!firstTimeCaptured) {
+                                            beats = b
+                                            beatType = bt
+                                            firstTimeCaptured = true
+                                        }
+                                    }
+                                },
+                                onMeta = { foundStyle, foundTempo ->
+                                    if (style.isBlank() && !foundStyle.isNullOrBlank()) style = foundStyle
+                                    if (tempo == null && foundTempo != null) tempo = foundTempo
                                 },
                                 currentDivisions = { divisions },
                                 measuresOut = measures
@@ -138,6 +157,8 @@ object MusicXmlParser {
         return ParsedSong(
             title = title.ifBlank { fallbackTitle },
             composer = composer,
+            style = style,
+            tempo = tempo,
             originalFifths = originalFifths,
             isMinor = isMinor,
             beatsPerMeasure = beats,
@@ -149,13 +170,27 @@ object MusicXmlParser {
     private fun parsePart(
         parser: XmlPullParser,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
+        onMeta: (String?, Int?) -> Unit,
         currentDivisions: () -> Int,
         measuresOut: MutableList<ParsedMeasure>
     ) {
+        var lastTime: Pair<Int, Int>? = null
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "part")) {
             if (parser.eventType == XmlPullParser.START_TAG && parser.name == "measure") {
                 val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (measuresOut.size + 1)
-                measuresOut.add(parseMeasure(parser, measureNum, onAttributes, currentDivisions))
+                val parsed = parseMeasure(
+                    parser = parser,
+                    measureNumber = measureNum,
+                    isFirstMeasure = measuresOut.isEmpty(),
+                    onAttributes = { div, fifths, minor, b, bt ->
+                        onAttributes(div, fifths, minor, b, bt)
+                        if (b != null && bt != null) lastTime = b to bt
+                    },
+                    onMeta = onMeta,
+                    currentDivisions = currentDivisions,
+                    lastKnownTime = lastTime
+                )
+                measuresOut.add(parsed)
             }
             parser.next()
         }
@@ -164,24 +199,58 @@ object MusicXmlParser {
     private fun parseMeasure(
         parser: XmlPullParser,
         measureNumber: Int,
+        isFirstMeasure: Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
-        currentDivisions: () -> Int
+        onMeta: (String?, Int?) -> Unit,
+        currentDivisions: () -> Int,
+        lastKnownTime: Pair<Int, Int>?
     ): ParsedMeasure {
         var currentTicks = 0
         val chords = mutableListOf<TimedChord>()
         var rehearsal: String? = null
         var repeatStart = false
         var repeatEnd = false
+        var doubleBarEnd = false
+        var finalBarEnd = false
+        var endingNumber: String? = null
+        var timeChange: Pair<Int, Int>? = null
 
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "measure")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "attributes" -> readAttributes(parser, onAttributes)
-                    "rehearsal" -> rehearsal = parser.nextText().trim()
-                    "repeat" -> {
-                        when (parser.getAttributeValue(null, "direction")) {
-                            "forward" -> repeatStart = true
-                            "backward" -> repeatEnd = true
+                    "attributes" -> {
+                        var bFound: Int? = null
+                        var btFound: Int? = null
+                        readAttributes(parser) { div, fifths, minor, b, bt ->
+                            bFound = b
+                            btFound = bt
+                            onAttributes(div, fifths, minor, b, bt)
+                        }
+                        if (bFound != null && btFound != null) {
+                            val newTime = bFound!! to btFound!!
+                            if (isFirstMeasure || newTime != lastKnownTime) {
+                                timeChange = newTime
+                            }
+                        }
+                    }
+                    "direction" -> {
+                        val (reh, words, bpm) = readDirection(parser)
+                        if (!reh.isNullOrBlank()) rehearsal = reh
+                        if (bpm != null) onMeta(null, bpm)
+                        if (!words.isNullOrBlank() && isFirstMeasure && !isNavWord(words)) {
+                            onMeta(words, null)
+                        }
+                    }
+                    "barline" -> {
+                        val loc = parser.getAttributeValue(null, "location") ?: "right"
+                        readBarline(parser) { barStyle, repeatDir, ending ->
+                            if (repeatDir == "forward") repeatStart = true
+                            if (repeatDir == "backward") repeatEnd = true
+                            if (loc == "right") {
+                                if (barStyle == "light-light") doubleBarEnd = true
+                                if (barStyle == "light-heavy") finalBarEnd = true
+                            }
+                            if (!ending.isNullOrBlank()) endingNumber = ending
                         }
                     }
                     "harmony" -> {
@@ -205,8 +274,57 @@ object MusicXmlParser {
             chords = chords,
             rehearsalMark = rehearsal,
             repeatStart = repeatStart,
-            repeatEnd = repeatEnd
+            repeatEnd = repeatEnd,
+            doubleBarEnd = doubleBarEnd,
+            finalBarEnd = finalBarEnd,
+            endingNumber = endingNumber,
+            timeSignatureChange = timeChange
         )
+    }
+
+    private fun readDirection(parser: XmlPullParser): Triple<String?, String?, Int?> {
+        var rehearsal: String? = null
+        var words: String? = null
+        var tempo: Int? = null
+        while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "direction")) {
+            if (parser.eventType == XmlPullParser.START_TAG) {
+                when (parser.name) {
+                    "rehearsal" -> rehearsal = cleanText(parser.nextText())
+                    "words" -> words = cleanText(parser.nextText())
+                    "per-minute" -> tempo = cleanText(parser.nextText()).toIntOrNull()
+                    "sound" -> {
+                        val t = parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()
+                        if (t != null) tempo = t
+                    }
+                }
+            }
+            parser.next()
+        }
+        return Triple(rehearsal, words, tempo)
+    }
+
+    private fun readBarline(
+        parser: XmlPullParser,
+        onResult: (barStyle: String?, repeatDir: String?, ending: String?) -> Unit
+    ) {
+        var barStyle: String? = null
+        var repeatDir: String? = null
+        var ending: String? = null
+        while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "barline")) {
+            if (parser.eventType == XmlPullParser.START_TAG) {
+                when (parser.name) {
+                    "bar-style" -> barStyle = cleanText(parser.nextText())
+                    "repeat" -> repeatDir = parser.getAttributeValue(null, "direction")
+                    "ending" -> {
+                        val type = parser.getAttributeValue(null, "type")
+                        val num = parser.getAttributeValue(null, "number")
+                        if (type == "start" && !num.isNullOrBlank()) ending = num
+                    }
+                }
+            }
+            parser.next()
+        }
+        onResult(barStyle, repeatDir, ending)
     }
 
     private fun readAttributes(
@@ -247,13 +365,13 @@ object MusicXmlParser {
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "harmony")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "root-step" -> rootStep = parser.nextText().trim()
+                    "root-step" -> rootStep = cleanText(parser.nextText())
                     "root-alter" -> rootAlter = parser.nextText().trim().toIntOrNull() ?: 0
                     "kind" -> {
                         kindTextAttr = parser.getAttributeValue(null, "text")
-                        kindName = parser.nextText().trim()
+                        kindName = cleanText(parser.nextText())
                     }
-                    "bass-step" -> bassStep = parser.nextText().trim()
+                    "bass-step" -> bassStep = cleanText(parser.nextText())
                     "bass-alter" -> bassAlter = parser.nextText().trim().toIntOrNull() ?: 0
                     "offset" -> offset = parser.nextText().trim().toIntOrNull() ?: 0
                     "degree" -> readDegree(parser)?.let { degrees.add(it) }
@@ -264,9 +382,7 @@ object MusicXmlParser {
 
         val step = rootStep ?: return null to 0
         val baseQuality = kindTextAttr ?: mapKindToText(kindName)
-        val extraDegrees = if (kindTextAttr == null && degrees.isNotEmpty()) {
-            degrees.joinToString("")
-        } else ""
+        val extraDegrees = degrees.filter { !baseQuality.contains(it, ignoreCase = true) }.joinToString("")
 
         return ChordSymbol(
             rootStep = step,
@@ -284,9 +400,9 @@ object MusicXmlParser {
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "degree")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "degree-value" -> value = parser.nextText().trim()
+                    "degree-value" -> value = cleanText(parser.nextText())
                     "degree-alter" -> alter = parser.nextText().trim().toIntOrNull() ?: 0
-                    "degree-type" -> type = parser.nextText().trim()
+                    "degree-type" -> type = cleanText(parser.nextText())
                 }
             }
             parser.next()
@@ -336,22 +452,29 @@ object MusicXmlParser {
         }
     }
 
+    private fun cleanText(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
+
+    private fun isNavWord(word: String): Boolean {
+        val w = word.lowercase()
+        return w.startsWith("d.c") || w.startsWith("d.s") || w.contains("coda") || w == "fine"
+    }
+
     private fun mapKindToText(kind: String): String = when (kind) {
         "major" -> ""
-        "minor" -> "m"
+        "minor" -> "-"
         "dominant" -> "7"
-        "major-seventh" -> "maj7"
-        "minor-seventh" -> "m7"
-        "half-diminished" -> "m7b5"
-        "diminished" -> "dim"
-        "diminished-seventh" -> "dim7"
+        "major-seventh" -> "Δ7"
+        "minor-seventh" -> "-7"
+        "half-diminished" -> "ø7"
+        "diminished" -> "°"
+        "diminished-seventh" -> "°7"
         "augmented" -> "+"
         "major-sixth" -> "6"
-        "minor-sixth" -> "m6"
+        "minor-sixth" -> "-6"
         "dominant-ninth" -> "9"
-        "major-ninth" -> "maj9"
-        "minor-ninth" -> "m9"
-        "suspended-fourth" -> "sus4"
+        "major-ninth" -> "Δ9"
+        "minor-ninth" -> "-9"
+        "suspended-fourth" -> "7sus"
         "suspended-second" -> "sus2"
         "power" -> "5"
         else -> ""
