@@ -1,6 +1,8 @@
 package com.tuapp.chords.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,7 +19,7 @@ import com.tuapp.chords.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     database: AppDatabase,
@@ -26,11 +28,18 @@ fun HomeScreen(
     onOpenSetlist: (SetlistEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onImportFilesClick: () -> Unit,
-    onImportFolderClick: () -> Unit
+    onImportFolderClick: () -> Unit,
+    onExportSongPdf: (SongEntity) -> Unit,
+    onExportSongXml: (SongEntity) -> Unit,
+    onExportSetlistPdf: (SetlistEntity) -> Unit,
+    onExportSetlistXmlZip: (SetlistEntity) -> Unit,
+    onExportSetlistBundle: (SetlistEntity) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCreateSetlistDialog by remember { mutableStateOf(false) }
     var showImportOptionsSheet by remember { mutableStateOf(false) }
+    var longPressedSong by remember { mutableStateOf<SongEntity?>(null) }
+    var longPressedSetlist by remember { mutableStateOf<SetlistEntity?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
     val songs by database.songDao().observeAllSongs().collectAsState(initial = emptyList())
@@ -77,28 +86,12 @@ fun HomeScreen(
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            if (isImporting) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            if (isImporting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
             PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Setlists (${setlists.size})") },
-                    icon = { Icon(Icons.Default.QueueMusic, contentDescription = null) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Biblioteca (${songs.size})") },
-                    icon = { Icon(Icons.Default.MusicNote, contentDescription = null) }
-                )
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Setlists (${setlists.size})") }, icon = { Icon(Icons.Default.QueueMusic, contentDescription = null) })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Biblioteca (${songs.size})") }, icon = { Icon(Icons.Default.MusicNote, contentDescription = null) })
             }
 
             if (selectedTab == 0) {
@@ -111,37 +104,27 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(setlists, key = { it.id }) { setlist ->
-                            ElevatedCard(
-                                onClick = { onOpenSetlist(setlist) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = { onOpenSetlist(setlist) },
+                                            onLongClick = { longPressedSetlist = setlist }
+                                        )
                                         .padding(16.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
+                                        Text(setlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         Text(
-                                            text = setlist.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (setlist.sortMode == SetlistSortMode.ALPHABETICAL)
-                                                "Orden alfabético (A-Z)" else "Orden personalizado",
+                                            text = if (setlist.sortMode == SetlistSortMode.ALPHABETICAL) "Orden alfabético (A-Z)" else "Orden personalizado",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(onClick = {
-                                        scope.launch(Dispatchers.IO) {
-                                            database.setlistDao().deleteSetlist(setlist)
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Borrar setlist")
-                                    }
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Opciones", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { longPressedSetlist = setlist })
                                 }
                             }
                         }
@@ -155,9 +138,7 @@ fun HomeScreen(
                     placeholder = { Text("Buscar por título o compositor...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
                 )
 
                 if (filteredSongs.isEmpty()) {
@@ -165,28 +146,17 @@ fun HomeScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         items(filteredSongs, key = { it.id }) { song ->
                             ListItem(
-                                headlineContent = {
-                                    Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = if (song.composer.isNotBlank()) {
-                                    { Text(song.composer, maxLines = 1) }
-                                } else null,
+                                headlineContent = { Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = if (song.composer.isNotBlank()) { { Text(song.composer, maxLines = 1) } } else null,
                                 leadingContent = { Icon(Icons.Default.Description, contentDescription = null) },
-                                trailingContent = {
-                                    IconButton(onClick = {
-                                        scope.launch(Dispatchers.IO) {
-                                            database.songDao().deleteSong(song)
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar")
-                                    }
-                                },
-                                modifier = Modifier.clickable { onOpenSong(song) }
+                                modifier = Modifier.combinedClickable(
+                                    onClick = { onOpenSong(song) },
+                                    onLongClick = { longPressedSong = song }
+                                )
                             )
                             HorizontalDivider()
                         }
@@ -202,58 +172,93 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showCreateSetlistDialog = false },
             title = { Text("Nuevo Setlist") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre (ej. Repertorio Verano)") },
-                    singleLine = true
-                )
-            },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre (ej. Repertorio Verano)") }, singleLine = true) },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            scope.launch(Dispatchers.IO) {
-                                database.setlistDao().insertSetlist(SetlistEntity(name = name.trim()))
-                            }
-                            showCreateSetlistDialog = false
-                        }
+                Button(onClick = {
+                    if (name.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) { database.setlistDao().insertSetlist(SetlistEntity(name = name.trim())) }
+                        showCreateSetlistDialog = false
                     }
-                ) { Text("Crear") }
+                }) { Text("Crear") }
             },
-            dismissButton = {
-                TextButton(onClick = { showCreateSetlistDialog = false }) { Text("Cancelar") }
-            }
+            dismissButton = { TextButton(onClick = { showCreateSetlistDialog = false }) { Text("Cancelar") } }
         )
     }
 
     if (showImportOptionsSheet) {
         ModalBottomSheet(onDismissRequest = { showImportOptionsSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Importar partituras o setlists", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 ListItem(
                     headlineContent = { Text("Archivos (.musicxml, .xml, .mxl, .zip)") },
-                    supportingContent = { Text("Importa 1 o varios temas a la vez, o un setlist/colección en .zip") },
+                    supportingContent = { Text("Importa 1 o varios temas, o un setlist/colección en .zip") },
                     leadingContent = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        showImportOptionsSheet = false
-                        onImportFilesClick()
-                    }
+                    modifier = Modifier.clickable { showImportOptionsSheet = false; onImportFilesClick() }
                 )
                 ListItem(
                     headlineContent = { Text("Carpeta entera (Colección)") },
                     supportingContent = { Text("Importa todas las partituras de una carpeta y sus subcarpetas") },
                     leadingContent = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                    modifier = Modifier.clickable { showImportOptionsSheet = false; onImportFolderClick() }
+                )
+            }
+        }
+    }
+
+    longPressedSong?.let { song ->
+        ModalBottomSheet(onDismissRequest = { longPressedSong = null }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Exportar como PDF") },
+                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                    modifier = Modifier.clickable { longPressedSong = null; onExportSongPdf(song) }
+                )
+                ListItem(
+                    headlineContent = { Text("Exportar como MusicXML (.musicxml)") },
+                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
+                    modifier = Modifier.clickable { longPressedSong = null; onExportSongXml(song) }
+                )
+                ListItem(
+                    headlineContent = { Text("Eliminar canción", color = MaterialTheme.colorScheme.error) },
+                    leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clickable {
-                        showImportOptionsSheet = false
-                        onImportFolderClick()
+                        val toDelete = song; longPressedSong = null
+                        scope.launch(Dispatchers.IO) { database.songDao().deleteSong(toDelete) }
+                    }
+                )
+            }
+        }
+    }
+
+    longPressedSetlist?.let { setlist ->
+        ModalBottomSheet(onDismissRequest = { longPressedSetlist = null }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text(setlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Exportar Setlist como PDF") },
+                    supportingContent = { Text("Genera un PDF con todos los temas en orden y transpuestos") },
+                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                    modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistPdf(setlist) }
+                )
+                ListItem(
+                    headlineContent = { Text("Exportar canciones MusicXML (.zip)") },
+                    supportingContent = { Text("Todos los .musicxml numerados y transpuestos en un ZIP") },
+                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
+                    modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistXmlZip(setlist) }
+                )
+                ListItem(
+                    headlineContent = { Text("Exportar paquete Rascore (.zip)") },
+                    supportingContent = { Text("Para compartir con otro móvil con tonos y anotaciones") },
+                    leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
+                    modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistBundle(setlist) }
+                )
+                ListItem(
+                    headlineContent = { Text("Eliminar setlist", color = MaterialTheme.colorScheme.error) },
+                    leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    modifier = Modifier.clickable {
+                        val toDelete = setlist; longPressedSetlist = null
+                        scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlist(toDelete) }
                     }
                 )
             }
@@ -264,10 +269,6 @@ fun HomeScreen(
 @Composable
 fun EmptyStateBox(message: String) {
     Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text(text = message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
