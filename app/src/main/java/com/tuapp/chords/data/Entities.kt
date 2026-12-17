@@ -56,10 +56,12 @@ enum class MusicSymbolType(val smuflChar: String, val label: String) {
     HALF_NOTE("\uE1D3", "Blanca"),
     QUARTER_NOTE("\uE1D5", "Negra"),
     EIGHTH_NOTE("\uE1D7", "Corchea"),
-    SIXTEENTH_NOTE("\uE1D9", "Semicorchea"),
-    QUARTER_REST("\uE4E7", "Sil. Negra"),
-    EIGHTH_REST("\uE4E8", "Sil. Corchea"),
-    SIXTEENTH_REST("\uE4E9", "Sil. Semi")
+    SIXTEENTH_NOTE("\uE1D9", "Semicorch."),
+    WHOLE_REST("\uE4F4", "Sil. Red."),
+    HALF_REST("\uE4F5", "Sil. Blan."),
+    QUARTER_REST("\uE4E5", "Sil. Negra"),
+    EIGHTH_REST("\uE4E6", "Sil. Corch."),
+    SIXTEENTH_REST("\uE4E7", "Sil. Semi")
 }
 
 @Entity(tableName = "setlists")
