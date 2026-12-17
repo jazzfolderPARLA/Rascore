@@ -12,6 +12,16 @@ jobs:
       - name: Descargar código
         uses: actions/checkout@v4
 
+      - name: Incluir canción Test en assets
+        run: |
+          mkdir -p app/src/main/assets
+          for f in *Test*.txt *Test*.xml *Test*.musicxml; do
+            if [ -f "$f" ]; then
+              cp "$f" app/src/main/assets/00_Test.musicxml
+              break
+            fi
+          done
+
       - name: Generar icono sin borde blanco
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil
@@ -22,7 +32,6 @@ jobs:
 
           imgs = [f for f in os.listdir(".") if os.path.isfile(f) and f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
           if not imgs:
-              print("No hay imagen de icono en la raíz")
               raise SystemExit(0)
 
           img = Image.open(imgs[0]).convert("RGB")
@@ -32,8 +41,10 @@ jobs:
           is_bg = [[False] * h for _ in range(w)]
           q = deque()
           for sx, sy in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
-              q.append((sx, sy))
-              is_bg[sx][sy] = True
+              r, g, b = px[sx, sy]
+              if b > 40 and r > 165:
+                  q.append((sx, sy))
+                  is_bg[sx][sy] = True
 
           while q:
               x, y = q.popleft()
@@ -48,33 +59,20 @@ jobs:
           for y in range(h):
               for x in range(w):
                   if not is_bg[x][y]:
-                      min_x = min(min_x, x)
-                      max_x = max(max_x, x)
-                      min_y = min(min_y, y)
-                      max_y = max(max_y, y)
-
-          inset = max(4, int(min(w, h) * 0.008))
-          min_x = min(max(0, min_x + inset), w // 2)
-          min_y = min(max(0, min_y + inset), h // 2)
-          max_x = max(min(w - 1, max_x - inset), w // 2)
-          max_y = max(min(h - 1, max_y - inset), h // 2)
+                      min_x = min(min_x, x); max_x = max(max_x, x)
+                      min_y = min(min_y, y); max_y = max(max_y, y)
 
           row_left, row_right = {}, {}
           for y in range(min_y, max_y + 1):
               for x in range(min_x, max_x + 1):
                   if not is_bg[x][y]:
-                      sx = min(x + 4, max_x)
-                      row_left[y] = px[sx, y]
-                      break
+                      row_left[y] = px[min(x + 4, max_x), y]; break
               for x in range(max_x, min_x - 1, -1):
                   if not is_bg[x][y]:
-                      sx = max(x - 4, min_x)
-                      row_right[y] = px[sx, y]
-                      break
+                      row_right[y] = px[max(x - 4, min_x), y]; break
 
           top_c = next((row_left[y] for y in range(min_y, max_y + 1) if y in row_left), (255, 115, 0))
           bot_c = next((row_left[y] for y in range(max_y, min_y - 1, -1) if y in row_left), (235, 75, 0))
-
           crop_w, crop_h = max_x - min_x + 1, max_y - min_y + 1
           side = max(crop_w, crop_h)
 
@@ -89,16 +87,11 @@ jobs:
                   rc = row_right.get(sy, lc)
                   for ox in range(out_sz):
                       sx = min_x + ox - pad
-                      if sx < min_x:
-                          opx[ox, oy] = lc
-                      elif sx > max_x:
-                          opx[ox, oy] = rc
-                      elif oy - pad < 0 or oy - pad >= crop_h:
-                          opx[ox, oy] = lc if ox < out_sz // 2 else rc
-                      elif is_bg[sx][sy]:
-                          opx[ox, oy] = lc if sx < (min_x + max_x) // 2 else rc
-                      else:
-                          opx[ox, oy] = px[sx, sy]
+                      if sx < min_x: opx[ox, oy] = lc
+                      elif sx > max_x: opx[ox, oy] = rc
+                      elif oy - pad < 0 or oy - pad >= crop_h: opx[ox, oy] = lc if ox < out_sz // 2 else rc
+                      elif is_bg[sx][sy]: opx[ox, oy] = lc if sx < (min_x + max_x) // 2 else rc
+                      else: opx[ox, oy] = px[sx, sy]
               return out
 
           lanczos = getattr(Image, "Resampling", Image).LANCZOS
@@ -119,11 +112,8 @@ jobs:
 
           os.makedirs("app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
           xml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_bg"/>\n    <foreground android:drawable="@drawable/ic_launcher_fg"/>\n</adaptive-icon>\n'
-          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", "w") as f:
-              f.write(xml)
-          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", "w") as f:
-              f.write(xml)
-          print("Iconos generados correctamente")
+          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", "w") as f: f.write(xml)
+          with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", "w") as f: f.write(xml)
           EOF
 
       - name: Descargar fuentes musicales
