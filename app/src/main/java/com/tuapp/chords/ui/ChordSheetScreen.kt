@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.tuapp.chords.R
 import com.tuapp.chords.data.MeasureAnnotationEntity
 import com.tuapp.chords.data.MusicSymbolType
+import com.tuapp.chords.parser.ParsedMeasure
 import com.tuapp.chords.parser.ParsedSong
 import kotlin.math.abs
 
@@ -90,7 +91,7 @@ fun ChordSheetScreen(
     }
 
     val annotationsByMeasure = remember(annotations) { annotations.groupBy { it.measureNumber } }
-    val measureRows = remember(song.measures) { song.measures.chunked(4) }
+    val measureRows = remember(song.measures) { buildMeasureRows(song.measures) }
 
     Scaffold(
         containerColor = chartBg,
@@ -146,7 +147,6 @@ fun ChordSheetScreen(
                     }
                 }
 
-                // Línea de estilo/tempo a la izquierda y autor a la derecha (como iReal Pro)
                 val leftInfo = buildString {
                     if (song.style.isNotBlank()) append("(${song.style})")
                     if (song.tempo != null) {
@@ -293,4 +293,22 @@ fun ChordSheetScreen(
             onDismiss = { editingSlot = null }
         )
     }
+}
+
+private fun buildMeasureRows(measures: List<ParsedMeasure>): List<List<ParsedMeasure>> {
+    val rows = mutableListOf<List<ParsedMeasure>>()
+    var current = mutableListOf<ParsedMeasure>()
+    for (m in measures) {
+        if (m.startsNewLine && current.isNotEmpty()) {
+            rows.add(current)
+            current = mutableListOf()
+        }
+        current.add(m)
+        if (current.size == 4) {
+            rows.add(current)
+            current = mutableListOf()
+        }
+    }
+    if (current.isNotEmpty()) rows.add(current)
+    return rows
 }
