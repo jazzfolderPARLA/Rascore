@@ -150,7 +150,12 @@ object PdfExporter {
         val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.FILL }
 
         val timeSig = m.timeSignatureChange ?: if (isFirstOverall) (defaultBeats to defaultBeatType) else null
-        val rStartX = if (timeSig != null) x + 15f else x + 1.5f
+        val twoDigit = (timeSig?.first ?: 0) >= 10 || (timeSig?.second ?: 0) >= 10
+        val rStartX = when {
+            timeSig != null && twoDigit -> x + 19f
+            timeSig != null -> x + 15f
+            else -> x + 1.5f
+        }
         when {
             m.repeatStart -> {
                 canvas.drawLine(rStartX, barTop, rStartX, barBot, thickP)
@@ -162,7 +167,7 @@ object PdfExporter {
                 canvas.drawLine(rStartX, barTop, rStartX, barBot, lineP)
                 canvas.drawLine(rStartX + 3.5f, barTop, rStartX + 3.5f, barBot, lineP)
             }
-            isFirstCol && timeSig == null -> canvas.drawLine(x + 1f, barTop, x + 1f, barBot, lineP)
+            isFirstCol -> canvas.drawLine(x + 1f, barTop, x + 1f, barBot, lineP)
         }
 
         val rx = x + w - 1f
@@ -190,7 +195,18 @@ object PdfExporter {
             canvas.drawLine(x + 1f, barTop - 3f, x + w * 0.65f, barTop - 3f, lineP)
             canvas.drawText("${m.endingNumber}.", topCursorX, y + 9f, badgeP); topCursorX += 14f
         }
-        if (m.staffText != null) { badgeP.color = Color.DKGRAY; canvas.drawText(m.staffText, topCursorX, y + 9f, badgeP) }
+        if (m.staffText != null) {
+            if (m.staffText.contains("𝄋")) {
+                val segP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTf; textSize = 11f; color = Color.BLACK }
+                canvas.drawText("\uE047", topCursorX, y + 10f, segP)
+                topCursorX += 10f
+            }
+            val cleanTxt = m.staffText.replace("𝄋", "").trim()
+            if (cleanTxt.isNotEmpty()) {
+                badgeP.color = Color.DKGRAY
+                canvas.drawText(cleanTxt, topCursorX, y + 9f, badgeP)
+            }
+        }
 
         if (anns.isNotEmpty()) {
             val noteP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTf; textSize = 14f; color = Color.rgb(21, 101, 192); textAlign = Paint.Align.CENTER }
@@ -234,10 +250,13 @@ object PdfExporter {
             MeasureRepeatMode.TWO_BAR_FIRST -> {}
             MeasureRepeatMode.NONE -> {
                 val chords = m.chords.map { ChordTransposer.transposeChord(it.chord, shift, targetFifths) }
-                if (chords.isNotEmpty()) {
+                if (chords.isEmpty()) {
+                    val ncP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 13f; color = Color.GRAY; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+                    canvas.drawText("N.C.", x + w / 2f, midY + 4.5f, ncP)
+                } else {
                     val leftPad = when {
-                        timeSig != null && (m.repeatStart || m.doubleBarStart) -> 29f
-                        timeSig != null -> 18f
+                        timeSig != null && (m.repeatStart || m.doubleBarStart) -> if (twoDigit) 33f else 29f
+                        timeSig != null -> if (twoDigit) 22f else 18f
                         m.repeatStart -> 15f
                         m.doubleBarStart -> 9f
                         else -> 6f
@@ -245,7 +264,7 @@ object PdfExporter {
                     val rightPad = if (m.repeatEnd) 14f else 6f
                     val chP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         typeface = chordTf; color = Color.BLACK; isFakeBoldText = true
-                        textSize = when { chords.size >= 3 -> 12f; chords.size == 2 -> 15f; else -> 19f }
+                        textSize = when { chords.size >= 4 -> 10.5f; chords.size == 3 -> 12f; chords.size == 2 -> 15f; else -> 19f }
                     }
                     val availW = (x + w - rightPad) - (x + leftPad)
                     val step = availW / chords.size
