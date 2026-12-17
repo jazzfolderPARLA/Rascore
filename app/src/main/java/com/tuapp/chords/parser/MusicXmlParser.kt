@@ -69,6 +69,7 @@ object MusicXmlParser {
         var composerFromCreator = false
         var style = ""
         var tempo: Int? = null
+        var isIRealPro = false
         var originalFifths = 0
         var isMinor = false
         var beats = 4
@@ -83,6 +84,10 @@ object MusicXmlParser {
                 when (parser.name) {
                     "work-title" -> if (title.isBlank()) title = MusicXmlTagReaders.cleanText(parser.nextText())
                     "movement-title" -> if (title.isBlank()) title = MusicXmlTagReaders.cleanText(parser.nextText())
+                    "software", "rights" -> {
+                        val txt = MusicXmlTagReaders.cleanText(parser.nextText())
+                        if (txt.contains("iReal", ignoreCase = true)) isIRealPro = true
+                    }
                     "creator" -> {
                         val type = parser.getAttributeValue(null, "type")
                         val value = MusicXmlTagReaders.cleanText(parser.nextText())
@@ -120,6 +125,7 @@ object MusicXmlParser {
                             firstPartParsed = true
                             parsePart(
                                 parser = parser,
+                                isIRealPro = { isIRealPro },
                                 onAttributes = { div, fifths, minor, b, bt ->
                                     if (div != null) divisions = div
                                     if (fifths != null) originalFifths = fifths
@@ -159,22 +165,22 @@ object MusicXmlParser {
 
     private fun parsePart(
         parser: XmlPullParser,
+        isIRealPro: () -> Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onMeta: (String?, Int?) -> Unit,
         currentDivisions: () -> Int,
         measuresOut: MutableList<ParsedMeasure>
     ) {
         var lastTime: Pair<Int, Int>? = null
-        var activeRepeatSpan = 0
-        var repeatStep = 0
+        val rawList = mutableListOf<Triple<ParsedMeasure, Int, Boolean>>()
 
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "part")) {
             if (parser.eventType == XmlPullParser.START_TAG && parser.name == "measure") {
-                val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (measuresOut.size + 1)
-                val (rawMeasure, rStartCount, rStop) = parseMeasure(
+                val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (rawList.size + 1)
+                val parsed = parseMeasure(
                     parser = parser,
                     measureNumber = measureNum,
-                    isFirstMeasure = measuresOut.isEmpty(),
+                    isFirstMeasure = rawList.isEmpty(),
                     onAttributes = { div, fifths, minor, b, bt ->
                         onAttributes(div, fifths, minor, b, bt)
                         if (b != null && bt != null) lastTime = b to bt
@@ -183,36 +189,68 @@ object MusicXmlParser {
                     currentDivisions = currentDivisions,
                     lastKnownTime = lastTime
                 )
-
-                if (rStop || rawMeasure.rehearsalMark != null || rawMeasure.endingNumber != null) {
-                    if (rStartCount == 0) {
-                        activeRepeatSpan = 0
-                        repeatStep = 0
-                    }
-                }
-                if (rStartCount > 0) {
-                    activeRepeatSpan = rStartCount
-                    repeatStep = 0
-                }
-
-                val repeatMode = when {
-                    activeRepeatSpan >= 2 -> {
-                        val mode = if (repeatStep % 2 == 0) MeasureRepeatMode.TWO_BAR_FIRST else MeasureRepeatMode.TWO_BAR_SECOND
-                        repeatStep++
-                        mode
-                    }
-                    activeRepeatSpan == 1 -> {
-                        repeatStep++
-                        MeasureRepeatMode.ONE_BAR
-                    }
-                    rawMeasure.chords.isEmpty() -> MeasureRepeatMode.ONE_BAR
-                    else -> MeasureRepeatMode.NONE
-                }
-
-                measuresOut.add(rawMeasure.copy(repeatMode = repeatMode))
+                rawList.add(parsed)
             }
             parser.next()
         }
+
+        // Segunda pasada: resolver repeticiones explícitas y repeticiones implícitas de iReal Pro (% y ·//·)
+        val modes = MutableList(rawList.size) { MeasureRepeatMode.NONE }
+        var activeSpan = 0
+        var spanStep = 0
+        val ireal = isIRealPro()
+
+        var i = 0
+        while (i < rawList.size) {
+            val (m, rStart, rStop) = rawList[i]
+            if (rStop || m.rehearsalMark != null || m.endingNumber != null) {
+                if (rStart == 0) { activeSpan = 0; spanStep = 0 }
+            }
+            if (rStart > 0) { activeSpan = rStart; spanStep = 0 }
+
+            if (activeSpan >= 2) {
+                modes[i] = if (spanStep % 2 == 0) MeasureRepeatMode.TWO_BAR_FIRST else MeasureRepeatMode.TWO_BAR_SECOND
+                spanStep++
+                i++
+            } else if (activeSpan == 1) {
+                modes[i] = MeasureRepeatMode.ONE_BAR
+                spanStep++
+                i++
+            } else if (ireal && m.chords.isNotEmpty()) {
+                val canTwoBar = i >= 2 && i + 1 < rawList.size &&
+                    m.timeSignatureChange == null &&
+                    rawList[i + 1].first.timeSignatureChange == null &&
+                    chordsMatch(m.chords, rawList[i - 2].first.chords) &&
+                    chordsMatch(rawList[i + 1].first.chords, rawList[i - 1].first.chords)
+
+                if (canTwoBar) {
+                    modes[i] = MeasureRepeatMode.TWO_BAR_FIRST
+                    modes[i + 1] = MeasureRepeatMode.TWO_BAR_SECOND
+                    i += 2
+                } else {
+                    val canOneBar = i >= 1 &&
+                        m.timeSignatureChange == null &&
+                        m.rehearsalMark == null &&
+                        !m.repeatStart &&
+                        !m.doubleBarStart &&
+                        chordsMatch(m.chords, rawList[i - 1].first.chords)
+                    if (canOneBar) modes[i] = MeasureRepeatMode.ONE_BAR
+                    i++
+                }
+            } else {
+                if (!ireal && m.chords.isEmpty()) modes[i] = MeasureRepeatMode.ONE_BAR
+                i++
+            }
+        }
+
+        rawList.forEachIndexed { idx, (m, _, _) ->
+            measuresOut.add(m.copy(repeatMode = modes[idx]))
+        }
+    }
+
+    private fun chordsMatch(a: List<TimedChord>, b: List<TimedChord>): Boolean {
+        if (a.isEmpty() || a.size != b.size) return false
+        return a.indices.all { idx -> a[idx].chord == b[idx].chord }
     }
 
     private fun parseMeasure(
@@ -258,7 +296,7 @@ object MusicXmlParser {
                         val dir = MusicXmlTagReaders.readDirection(parser)
                         if (!dir.rehearsal.isNullOrBlank()) rehearsal = dir.rehearsal
                         if (dir.tempo != null) onMeta(null, dir.tempo)
-                        if (dir.hasSegno) extraTexts.add("Segno")
+                        if (dir.hasSegno) extraTexts.add("𝄋")
                         if (dir.hasCoda) extraTexts.add("⊕")
                         if (!dir.words.isNullOrBlank()) {
                             val inlineTempo = MusicXmlTagReaders.extractTempoFromWords(dir.words)
