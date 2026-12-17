@@ -66,6 +66,7 @@ object MusicXmlParser {
 
         var title = ""
         var composer = ""
+        var composerFromCreator = false
         var style = ""
         var tempo: Int? = null
         var originalFifths = 0
@@ -85,16 +86,39 @@ object MusicXmlParser {
                     "creator" -> {
                         val type = parser.getAttributeValue(null, "type")
                         val value = MusicXmlTagReaders.cleanText(parser.nextText())
-                        if (type == "composer" && composer.isBlank()) composer = value
-                        else if (type == "arranger" && style.isBlank()) style = value
+                        if (type == "composer" && value.isNotBlank()) {
+                            composer = value
+                            composerFromCreator = true
+                        } else if ((type == "arranger" || type == "lyricist") && style.isBlank()) {
+                            style = value
+                        }
                     }
-                    "credit-words" -> {
-                        val txt = MusicXmlTagReaders.cleanText(parser.nextText())
+                    "miscellaneous-field" -> {
+                        val fieldName = parser.getAttributeValue(null, "name")?.lowercase().orEmpty()
+                        val value = MusicXmlTagReaders.cleanText(parser.nextText())
+                        if (fieldName.contains("style") || fieldName.contains("genre")) {
+                            if (style.isBlank()) style = value
+                        } else if (fieldName.contains("tempo")) {
+                            if (tempo == null) tempo = value.toFloatOrNull()?.toInt()
+                        }
+                    }
+                    "credit" -> {
+                        val (creditType, txt) = MusicXmlTagReaders.readCredit(parser)
                         if (txt.isNotBlank() && txt != title && !txt.matches(Regex("^\\d+$"))) {
-                            if (txt.startsWith("(") && txt.endsWith(")") && style.isBlank()) {
-                                style = txt.removeSurrounding("(", ")")
-                            } else if (composer.isBlank()) {
-                                composer = txt
+                            if (tempo == null) tempo = MusicXmlTagReaders.extractTempoFromWords(txt)
+                            when (creditType) {
+                                "composer" -> if (!composerFromCreator) composer = txt
+                                "subtitle" -> if (style.isBlank()) style = txt.removeSurrounding("(", ")")
+                                "title" -> if (title.isBlank()) title = txt
+                                else -> {
+                                    if (txt.startsWith("(") && txt.endsWith(")") && style.isBlank()) {
+                                        style = txt.removeSurrounding("(", ")")
+                                    } else if (style.isBlank() && composerFromCreator) {
+                                        style = txt
+                                    } else if (composer.isBlank()) {
+                                        composer = txt
+                                    }
+                                }
                             }
                         }
                     }
@@ -200,6 +224,11 @@ object MusicXmlParser {
                     "print" -> {
                         if (parser.getAttributeValue(null, "new-system") == "yes") startsNewLine = true
                     }
+                    "sound" -> {
+                        parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let {
+                            onMeta(null, it)
+                        }
+                    }
                     "attributes" -> {
                         var bFound: Int? = null
                         var btFound: Int? = null
@@ -223,8 +252,10 @@ object MusicXmlParser {
                         if (dir.hasSegno) extraTexts.add("Segno")
                         if (dir.hasCoda) extraTexts.add("⊕")
                         if (!dir.words.isNullOrBlank()) {
-                            if (isFirstMeasure && dir.words.startsWith("(") && dir.words.endsWith(")")) {
-                                onMeta(dir.words.removeSurrounding("(", ")"), null)
+                            val inlineTempo = MusicXmlTagReaders.extractTempoFromWords(dir.words)
+                            if (inlineTempo != null) onMeta(null, inlineTempo)
+                            if (isFirstMeasure && !MusicXmlTagReaders.isNavOrRepeatWord(dir.words)) {
+                                onMeta(dir.words.removeSurrounding("(", ")"), inlineTempo)
                             } else {
                                 extraTexts.add(dir.words)
                             }
