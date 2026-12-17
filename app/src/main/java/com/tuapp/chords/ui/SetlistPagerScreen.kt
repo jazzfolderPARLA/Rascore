@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.tuapp.chords.data.AppDatabase
+import com.tuapp.chords.data.AppSettings
 import com.tuapp.chords.data.SetlistSongDetail
 import com.tuapp.chords.parser.MusicXmlParser
 import com.tuapp.chords.parser.ParsedSong
@@ -22,6 +23,7 @@ fun SetlistPagerScreen(
     songsInSetlist: List<SetlistSongDetail>,
     initialSongIndex: Int,
     database: AppDatabase,
+    settings: AppSettings,
     onBack: () -> Unit
 ) {
     val pagerState = rememberPagerState(
@@ -61,6 +63,7 @@ fun SetlistPagerScreen(
             ChordSheetScreen(
                 song = currentParsed,
                 annotations = annotations,
+                settings = settings,
                 initialTransposeSemitones = setlistItem.transposeSemitones,
                 initialTargetFifths = setlistItem.targetFifths,
                 setlistPositionLabel = "${page + 1} / ${songsInSetlist.size}",
