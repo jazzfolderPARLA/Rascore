@@ -120,7 +120,7 @@ fun ChordSheetScreen(
                         textAlign = TextAlign.Center,
                         color = chartInk,
                         fontFamily = activeChordFont,
-                        fontSize = 20.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -149,9 +149,9 @@ fun ChordSheetScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(leftInfo, color = chartMuted, fontFamily = activeChordFont, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(leftInfo, color = chartMuted, fontFamily = activeChordFont, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (song.composer.isNotBlank()) {
-                            Text(song.composer, color = chartMuted, fontFamily = activeChordFont, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.composer, color = chartMuted, fontFamily = activeChordFont, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -179,6 +179,7 @@ fun ChordSheetScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(measureRows) { rowIndex, rowMeasures ->
+                val rowHasAnnotations = isEditMode || rowMeasures.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() }
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     for (col in 0 until 4) {
                         val measure = rowMeasures.getOrNull(col)
@@ -191,6 +192,7 @@ fun ChordSheetScreen(
                                 defaultBeats = song.beatsPerMeasure,
                                 defaultBeatType = song.beatType,
                                 slotCount = slots,
+                                reserveAnnSpace = rowHasAnnotations,
                                 transposeSemitones = transposeSemitones,
                                 targetFifths = activeFifths,
                                 annotations = annotationsByMeasure[measure.number].orEmpty(),
