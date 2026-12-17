@@ -1,16 +1,13 @@
 package com.tuapp.chords.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -21,12 +18,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuapp.chords.data.MeasureAnnotationEntity
-import com.tuapp.chords.data.MusicSymbolType
 import com.tuapp.chords.parser.ChordTransposer
 import com.tuapp.chords.parser.ParsedMeasure
 
@@ -64,14 +59,12 @@ fun MeasureCell(
     Box(
         modifier = modifier.defaultMinSize(minHeight = 68.dp)
     ) {
-        // Barras verticales limpias (sin recuadros arriba/abajo, estilo iReal Pro)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val topY = 18.dp.toPx()
             val bottomY = size.height - 4.dp.toPx()
             val midY = (topY + bottomY) / 2f
             val barColor = chartInk.copy(alpha = 0.85f)
 
-            // Barra izquierda
             if (measure.repeatStart) {
                 drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 5f)
                 drawLine(barColor, Offset(10f, topY), Offset(10f, bottomY), strokeWidth = 2f)
@@ -81,7 +74,6 @@ fun MeasureCell(
                 drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2.2f)
             }
 
-            // Barra derecha
             val rx = size.width - 2f
             when {
                 measure.repeatEnd -> {
@@ -103,7 +95,6 @@ fun MeasureCell(
                 }
             }
 
-            // Corchete de casilla (1., 2.)
             if (measure.endingNumber != null) {
                 drawLine(barColor, Offset(2f, topY - 4f), Offset(2f, topY + 8f), strokeWidth = 2f)
                 drawLine(barColor, Offset(2f, topY - 4f), Offset(size.width * 0.65f, topY - 4f), strokeWidth = 2f)
@@ -115,7 +106,6 @@ fun MeasureCell(
                 .fillMaxSize()
                 .padding(start = 7.dp, end = 7.dp, top = 0.dp, bottom = 4.dp)
         ) {
-            // Fila superior compacta: etiqueta [in], [A], [B] o casilla 1.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,7 +139,6 @@ fun MeasureCell(
                 }
             }
 
-            // Contenido principal: Compás (4/4) + Acordes
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,7 +233,6 @@ fun MeasureCell(
                 }
             }
 
-            // Tira inferior de anotaciones musicales (solo visible si hay anotaciones o Modo Edición)
             if (annotations.isNotEmpty() || isEditMode) {
                 val slotsCount = defaultBeats.coerceIn(2, 6)
                 Box(
@@ -315,135 +303,3 @@ private fun splitChordParts(chordText: String): Triple<String, String, String?> 
         Triple(mainPart, "", bassPart)
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TransposeBottomSheet(
-    keys: List<KeyChoice>,
-    originalKey: KeyChoice,
-    activeKeyLabel: String,
-    onSelectKey: (KeyChoice) -> Unit,
-    onResetOriginal: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Transportar a tonalidad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Original: ${originalKey.label}  •  Actual: $activeKeyLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TextButton(onClick = onResetOriginal) {
-                    Text("Original")
-                }
-            }
-
-            keys.chunked(4).forEach { rowKeys ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    rowKeys.forEach { key ->
-                        val isSelected = key.label == activeKeyLabel
-                        OutlinedButton(
-                            onClick = { onSelectKey(key) },
-                            modifier = Modifier.weight(1f),
-                            colors = if (isSelected) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
-                            border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(key.label, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    repeat(4 - rowKeys.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AnnotationPickerSheet(
-    measureNumber: Int,
-    slotIndex: Int,
-    existingAnnotation: MeasureAnnotationEntity?,
-    onConfirm: (MusicSymbolType, Boolean, Boolean) -> Unit,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var selectedSymbol by remember { mutableStateOf(existingAnnotation?.symbolType ?: MusicSymbolType.QUARTER_NOTE) }
-    var hasDot by remember { mutableStateOf(existingAnnotation?.hasDot ?: false) }
-    var hasTie by remember { mutableStateOf(existingAnnotation?.hasTieToNext ?: false) }
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Compás $measureNumber • Pulso ${slotIndex + 1}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                if (existingAnnotation != null) {
-                    TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Borrar")
-                    }
-                }
-            }
-
-            MusicSymbolType.entries.chunked(4).forEach { rowSymbols ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    rowSymbols.forEach { sym ->
-                        val isSelected = sym == selectedSymbol
-                        Surface(
-                            onClick = { selectedSymbol = sym },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = sym.smuflChar,
-                                    fontFamily = BravuraFontFamily,
-                                    fontSize = 28.sp
-                                )
-                                Text(
-                                    text = sym.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-              
