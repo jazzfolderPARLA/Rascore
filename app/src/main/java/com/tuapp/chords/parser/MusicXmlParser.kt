@@ -96,11 +96,8 @@ object MusicXmlParser {
                     "miscellaneous-field" -> {
                         val fieldName = parser.getAttributeValue(null, "name")?.lowercase().orEmpty()
                         val value = MusicXmlTagReaders.cleanText(parser.nextText())
-                        if (fieldName.contains("style") || fieldName.contains("genre")) {
-                            if (style.isBlank()) style = value
-                        } else if (fieldName.contains("tempo")) {
-                            if (tempo == null) tempo = value.toFloatOrNull()?.toInt()
-                        }
+                        if ((fieldName.contains("style") || fieldName.contains("genre")) && style.isBlank()) style = value
+                        else if (fieldName.contains("tempo") && tempo == null) tempo = value.toFloatOrNull()?.toInt()
                     }
                     "credit" -> {
                         val (creditType, txt) = MusicXmlTagReaders.readCredit(parser)
@@ -111,13 +108,9 @@ object MusicXmlParser {
                                 "subtitle" -> if (style.isBlank()) style = txt.removeSurrounding("(", ")")
                                 "title" -> if (title.isBlank()) title = txt
                                 else -> {
-                                    if (txt.startsWith("(") && txt.endsWith(")") && style.isBlank()) {
-                                        style = txt.removeSurrounding("(", ")")
-                                    } else if (style.isBlank() && composerFromCreator) {
-                                        style = txt
-                                    } else if (composer.isBlank()) {
-                                        composer = txt
-                                    }
+                                    if (txt.startsWith("(") && txt.endsWith(")") && style.isBlank()) style = txt.removeSurrounding("(", ")")
+                                    else if (style.isBlank() && composerFromCreator) style = txt
+                                    else if (composer.isBlank()) composer = txt
                                 }
                             }
                         }
@@ -132,9 +125,7 @@ object MusicXmlParser {
                                     if (fifths != null) originalFifths = fifths
                                     if (minor != null) isMinor = minor
                                     if (b != null && bt != null && !firstTimeCaptured) {
-                                        beats = b
-                                        beatType = bt
-                                        firstTimeCaptured = true
+                                        beats = b; beatType = bt; firstTimeCaptured = true
                                     }
                                 },
                                 onMeta = { foundStyle, foundTempo ->
@@ -174,10 +165,13 @@ object MusicXmlParser {
         measuresOut: MutableList<ParsedMeasure>
     ) {
         var lastTime: Pair<Int, Int>? = null
+        var activeRepeatSpan = 0
+        var repeatStep = 0
+
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "part")) {
             if (parser.eventType == XmlPullParser.START_TAG && parser.name == "measure") {
                 val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (measuresOut.size + 1)
-                val parsed = parseMeasure(
+                val (rawMeasure, rStartCount, rStop) = parseMeasure(
                     parser = parser,
                     measureNumber = measureNum,
                     isFirstMeasure = measuresOut.isEmpty(),
@@ -189,7 +183,33 @@ object MusicXmlParser {
                     currentDivisions = currentDivisions,
                     lastKnownTime = lastTime
                 )
-                measuresOut.add(parsed)
+
+                if (rStop || rawMeasure.rehearsalMark != null || rawMeasure.endingNumber != null) {
+                    if (rStartCount == 0) {
+                        activeRepeatSpan = 0
+                        repeatStep = 0
+                    }
+                }
+                if (rStartCount > 0) {
+                    activeRepeatSpan = rStartCount
+                    repeatStep = 0
+                }
+
+                val repeatMode = when {
+                    activeRepeatSpan >= 2 -> {
+                        val mode = if (repeatStep % 2 == 0) MeasureRepeatMode.TWO_BAR_FIRST else MeasureRepeatMode.TWO_BAR_SECOND
+                        repeatStep++
+                        mode
+                    }
+                    activeRepeatSpan == 1 -> {
+                        repeatStep++
+                        MeasureRepeatMode.ONE_BAR
+                    }
+                    rawMeasure.chords.isEmpty() -> MeasureRepeatMode.ONE_BAR
+                    else -> MeasureRepeatMode.NONE
+                }
+
+                measuresOut.add(rawMeasure.copy(repeatMode = repeatMode))
             }
             parser.next()
         }
@@ -203,12 +223,13 @@ object MusicXmlParser {
         onMeta: (String?, Int?) -> Unit,
         currentDivisions: () -> Int,
         lastKnownTime: Pair<Int, Int>?
-    ): ParsedMeasure {
+    ): Triple<ParsedMeasure, Int, Boolean> {
         var currentTicks = 0
         val chords = mutableListOf<TimedChord>()
         val extraTexts = mutableListOf<String>()
         var rehearsal: String? = null
-        var isMeasureRepeat = false
+        var repeatStartCount = 0
+        var repeatStop = false
         var startsNewLine = false
         var repeatStart = false
         var repeatEnd = false
@@ -221,27 +242,15 @@ object MusicXmlParser {
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "measure")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
-                    "print" -> {
-                        if (parser.getAttributeValue(null, "new-system") == "yes") startsNewLine = true
-                    }
-                    "sound" -> {
-                        parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let {
-                            onMeta(null, it)
-                        }
-                    }
+                    "print" -> if (parser.getAttributeValue(null, "new-system") == "yes") startsNewLine = true
+                    "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let { onMeta(null, it) }
                     "attributes" -> {
-                        var bFound: Int? = null
-                        var btFound: Int? = null
-                        var repeatFound = false
-                        MusicXmlTagReaders.readAttributes(parser) { div, fifths, minor, b, bt, mRepeat ->
-                            bFound = b
-                            btFound = bt
-                            if (mRepeat) repeatFound = true
-                            onAttributes(div, fifths, minor, b, bt)
-                        }
-                        if (repeatFound) isMeasureRepeat = true
-                        if (bFound != null && btFound != null) {
-                            val newTime = bFound!! to btFound!!
+                        val attr = MusicXmlTagReaders.readAttributes(parser)
+                        onAttributes(attr.divisions, attr.fifths, attr.isMinor, attr.beats, attr.beatType)
+                        if (attr.repeatStartCount > 0) repeatStartCount = attr.repeatStartCount
+                        if (attr.repeatStop) repeatStop = true
+                        if (attr.beats != null && attr.beatType != null) {
+                            val newTime = attr.beats to attr.beatType
                             if (isFirstMeasure || newTime != lastKnownTime) timeChange = newTime
                         }
                     }
@@ -290,12 +299,11 @@ object MusicXmlParser {
             parser.next()
         }
 
-        return ParsedMeasure(
+        val measure = ParsedMeasure(
             number = measureNumber,
             chords = chords,
             rehearsalMark = rehearsal,
             staffText = extraTexts.distinct().joinToString(" ").ifBlank { null },
-            isMeasureRepeat = isMeasureRepeat,
             startsNewLine = startsNewLine,
             repeatStart = repeatStart,
             repeatEnd = repeatEnd,
@@ -305,5 +313,6 @@ object MusicXmlParser {
             endingNumber = endingNumber,
             timeSignatureChange = timeChange
         )
+        return Triple(measure, repeatStartCount, repeatStop)
     }
 }
