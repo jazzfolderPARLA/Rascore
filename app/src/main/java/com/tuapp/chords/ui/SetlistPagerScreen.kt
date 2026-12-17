@@ -1,0 +1,97 @@
+package com.tuapp.chords.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.tuapp.chords.data.AppDatabase
+import com.tuapp.chords.data.SetlistSongDetail
+import com.tuapp.chords.parser.MusicXmlParser
+import com.tuapp.chords.parser.ParsedSong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable
+fun SetlistPagerScreen(
+    songsInSetlist: List<SetlistSongDetail>,
+    initialSongIndex: Int,
+    database: AppDatabase,
+    onBack: () -> Unit
+) {
+    val pagerState = rememberPagerState(
+        initialPage = initialSongIndex.coerceIn(0, (songsInSetlist.size - 1).coerceAtLeast(0)),
+        pageCount = { songsInSetlist.size }
+    )
+    val scope = rememberCoroutineScope()
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize(),
+        beyondViewportPageCount = 1
+    ) { page ->
+        val entry = songsInSetlist[page]
+        val songEntity = entry.song
+        val setlistItem = entry.item
+
+        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
+            value = withContext(Dispatchers.IO) {
+                val file = File(songEntity.localXmlPath)
+                if (file.exists()) {
+                    MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first
+                } else null
+            }
+        }
+
+        val annotations by database.annotationDao()
+            .observeAnnotationsForSong(songEntity.id)
+            .collectAsState(initial = emptyList())
+
+        val currentParsed = parsedSong
+        if (currentParsed == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            ChordSheetScreen(
+                song = currentParsed,
+                annotations = annotations,
+                initialTransposeSemitones = setlistItem.transposeSemitones,
+                initialTargetFifths = setlistItem.targetFifths,
+                setlistPositionLabel = "${page + 1} / ${songsInSetlist.size}",
+                onBack = onBack,
+                onSaveTranspose = { semitones, fifths ->
+                    scope.launch(Dispatchers.IO) {
+                        database.setlistDao().updateItemTranspose(
+                            itemId = setlistItem.id,
+                            semitones = semitones,
+                            targetFifths = fifths
+                        )
+                    }
+                },
+                onSaveAnnotation = { measureNum, slotIdx, symbol, hasDot, hasTie ->
+                    scope.launch(Dispatchers.IO) {
+                        database.annotationDao().upsertAnnotation(
+                            songId = songEntity.id,
+                            measureNumber = measureNum,
+                            slotIndex = slotIdx,
+                            symbolType = symbol,
+                            hasDot = hasDot,
+                            hasTie = hasTie
+                        )
+                    }
+                },
+                onDeleteAnnotation = { measureNum, slotIdx ->
+                    scope.launch(Dispatchers.IO) {
+                        database.annotationDao().deleteSlot(songEntity.id, measureNum, slotIdx)
+                    }
+                }
+            )
+        }
+    }
+}
