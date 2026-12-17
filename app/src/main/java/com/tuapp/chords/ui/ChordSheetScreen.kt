@@ -108,10 +108,10 @@ fun ChordSheetScreen(
         contentColor = chartInk,
         topBar = {
             Column(
-                modifier = Modifier.fillMaxWidth().background(chartBg).statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp)
+                modifier = Modifier.fillMaxWidth().background(chartBg).statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = chartMuted)
                     }
                     Text(
@@ -128,13 +128,13 @@ fun ChordSheetScreen(
                     TextButton(
                         onClick = { showTransposeSheet = true },
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(30.dp)
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(3.dp))
                         Text(currentKeyLabel, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
-                    IconButton(onClick = { isEditMode = !isEditMode }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { isEditMode = !isEditMode }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Anotar", tint = if (isEditMode) accentColor else chartMuted, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -146,7 +146,7 @@ fun ChordSheetScreen(
                 }
                 if (leftInfo.isNotBlank() || song.composer.isNotBlank()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(leftInfo, color = chartMuted, fontFamily = activeChordFont, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -175,12 +175,33 @@ fun ChordSheetScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().background(chartBg).padding(padding).padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().background(chartBg).padding(padding).padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(measureRows) { rowIndex, rowMeasures ->
                 val rowHasAnnotations = isEditMode || rowMeasures.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() }
+                val firstMeasure = rowMeasures.firstOrNull()
+                val gutterTimeSig = firstMeasure?.timeSignatureChange
+                    ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
+
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    // Carril izquierdo fijo para 4/4, 2/4, 12/8: así TODAS las barras empiezan en la misma línea vertical
+                    Column(
+                        modifier = Modifier.width(17.dp).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(Modifier.height(20.dp))
+                        if (rowHasAnnotations) Spacer(Modifier.height(28.dp))
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            if (gutterTimeSig != null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${gutterTimeSig.first}", color = chartInk, fontFamily = activeChordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
+                                    Text("${gutterTimeSig.second}", color = chartInk, fontFamily = activeChordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
+                                }
+                            }
+                        }
+                    }
+
                     for (col in 0 until 4) {
                         val measure = rowMeasures.getOrNull(col)
                         if (measure != null) {
@@ -188,9 +209,7 @@ fun ChordSheetScreen(
                             MeasureCell(
                                 measure = measure,
                                 isFirstColumn = (col == 0),
-                                isFirstMeasureOverall = (rowIndex == 0 && col == 0),
-                                defaultBeats = song.beatsPerMeasure,
-                                defaultBeatType = song.beatType,
+                                hideTimeSigInside = (col == 0),
                                 slotCount = slots,
                                 reserveAnnSpace = rowHasAnnotations,
                                 transposeSemitones = transposeSemitones,
