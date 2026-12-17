@@ -18,6 +18,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,13 +66,20 @@ fun MeasureCell(
             val midY = (topY + bottomY) / 2f
             val barColor = chartInk.copy(alpha = 0.85f)
 
-            if (measure.repeatStart) {
-                drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 5f)
-                drawLine(barColor, Offset(10f, topY), Offset(10f, bottomY), strokeWidth = 2f)
-                drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY - 10f))
-                drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY + 10f))
-            } else if (isFirstColumn) {
-                drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2.2f)
+            when {
+                measure.repeatStart -> {
+                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 5f)
+                    drawLine(barColor, Offset(10f, topY), Offset(10f, bottomY), strokeWidth = 2f)
+                    drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY - 10f))
+                    drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY + 10f))
+                }
+                measure.doubleBarStart -> {
+                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2f)
+                    drawLine(barColor, Offset(7f, topY), Offset(7f, bottomY), strokeWidth = 2f)
+                }
+                isFirstColumn -> {
+                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2.2f)
+                }
             }
 
             val rx = size.width - 2f
@@ -97,14 +105,21 @@ fun MeasureCell(
 
             if (measure.endingNumber != null) {
                 drawLine(barColor, Offset(2f, topY - 4f), Offset(2f, topY + 8f), strokeWidth = 2f)
-                drawLine(barColor, Offset(2f, topY - 4f), Offset(size.width * 0.65f, topY - 4f), strokeWidth = 2f)
+                drawLine(barColor, Offset(2f, topY - 4f), Offset(size.width * 0.7f, topY - 4f), strokeWidth = 2f)
             }
         }
+
+        val leftPad = when {
+            measure.repeatStart -> 13.dp
+            measure.doubleBarStart -> 9.dp
+            else -> 7.dp
+        }
+        val rightPad = if (measure.repeatEnd) 13.dp else 7.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 7.dp, end = 7.dp, top = 0.dp, bottom = 4.dp)
+                .padding(start = leftPad, end = rightPad, top = 0.dp, bottom = 4.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -136,6 +151,18 @@ fun MeasureCell(
                         fontWeight = FontWeight.Bold,
                         lineHeight = 12.sp
                     )
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (measure.staffText != null) {
+                    Text(
+                        text = measure.staffText,
+                        color = accentColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -148,7 +175,7 @@ fun MeasureCell(
                 if (shownTimeSig != null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(end = 4.dp)
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
                         Text(
                             text = "${shownTimeSig.first}",
@@ -167,26 +194,26 @@ fun MeasureCell(
                     }
                 }
 
-                if (transposedChords.isEmpty()) {
+                if (measure.isMeasureRepeat || transposedChords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text("%", fontSize = 20.sp, color = chartMuted, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     val count = transposedChords.size
                     val rootSize = when {
-                        count >= 3 -> 16.sp
-                        count == 2 -> 20.sp
-                        else -> 24.sp
+                        count >= 3 -> 15.sp
+                        count == 2 -> 19.sp
+                        else -> 23.sp
                     }
                     val qualSize = when {
-                        count >= 3 -> 11.sp
-                        count == 2 -> 13.sp
-                        else -> 15.sp
-                    }
-                    val bassSize = when {
                         count >= 3 -> 10.sp
                         count == 2 -> 12.sp
                         else -> 14.sp
+                    }
+                    val bassSize = when {
+                        count >= 3 -> 10.sp
+                        count == 2 -> 11.sp
+                        else -> 13.sp
                     }
 
                     Row(
