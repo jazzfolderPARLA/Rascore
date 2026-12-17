@@ -9,7 +9,7 @@ enum class ChartFontStyle { MODERN, HANDWRITTEN }
 enum class ReadingTheme { DARK_STAGE, WARM_PAPER }
 
 data class AppSettings(
-    val fontStyle: ChartFontStyle = ChartFontStyle.MODERN,
+    val fontStyle: ChartFontStyle = ChartFontStyle.HANDWRITTEN,
     val theme: ReadingTheme = ReadingTheme.DARK_STAGE
 )
 
@@ -20,10 +20,10 @@ class SettingsStore(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun load(): AppSettings {
-        val fontName = prefs.getString("font_style", ChartFontStyle.MODERN.name)
+        val fontName = prefs.getString("font_style", ChartFontStyle.HANDWRITTEN.name)
         val themeName = prefs.getString("reading_theme", ReadingTheme.DARK_STAGE.name)
         return AppSettings(
-            fontStyle = runCatching { ChartFontStyle.valueOf(fontName ?: "") }.getOrDefault(ChartFontStyle.MODERN),
+            fontStyle = runCatching { ChartFontStyle.valueOf(fontName ?: "") }.getOrDefault(ChartFontStyle.HANDWRITTEN),
             theme = runCatching { ReadingTheme.valueOf(themeName ?: "") }.getOrDefault(ReadingTheme.DARK_STAGE)
         )
     }
