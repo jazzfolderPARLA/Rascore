@@ -35,6 +35,22 @@ data class MeasureAnnotationEntity(
     val hasTieToNext: Boolean = false
 )
 
+@Entity(
+    tableName = "measure_grids",
+    primaryKeys = ["songId", "measureNumber"],
+    foreignKeys = [ForeignKey(
+        entity = SongEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["songId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class MeasureGridEntity(
+    val songId: Long,
+    val measureNumber: Int,
+    val slotCount: Int
+)
+
 enum class MusicSymbolType(val smuflChar: String, val label: String) {
     WHOLE_NOTE("\uE1D2", "Redonda"),
     HALF_NOTE("\uE1D3", "Blanca"),
