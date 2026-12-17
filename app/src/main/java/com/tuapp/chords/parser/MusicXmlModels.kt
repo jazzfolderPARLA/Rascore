@@ -47,6 +47,35 @@ internal object MusicXmlTagReaders {
 
     fun cleanText(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
 
+    fun isNavOrRepeatWord(word: String): Boolean {
+        val w = word.lowercase()
+        return w.startsWith("d.c") || w.startsWith("d.s") || w.contains("coda") || w == "fine" || w.contains("segno")
+    }
+
+    fun extractTempoFromWords(words: String): Int? {
+        val match = Regex("(?:=|bpm\\s*|tempo\\s*:?\\s*)(\\d{2,3})", RegexOption.IGNORE_CASE).find(words)
+            ?: Regex("^(\\d{2,3})\\s*bpm$", RegexOption.IGNORE_CASE).find(words.trim())
+        return match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 30..320 }
+    }
+
+    fun readCredit(parser: XmlPullParser): Pair<String?, String> {
+        var creditType: String? = null
+        val words = mutableListOf<String>()
+        while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "credit")) {
+            if (parser.eventType == XmlPullParser.START_TAG) {
+                when (parser.name) {
+                    "credit-type" -> creditType = cleanText(parser.nextText()).lowercase()
+                    "credit-words" -> {
+                        val t = cleanText(parser.nextText())
+                        if (t.isNotBlank()) words.add(t)
+                    }
+                }
+            }
+            parser.next()
+        }
+        return creditType to words.joinToString(" ").trim()
+    }
+
     fun readDirection(parser: XmlPullParser): DirInfo {
         var rehearsal: String? = null
         var words: String? = null
@@ -60,7 +89,7 @@ internal object MusicXmlTagReaders {
                     "words" -> words = cleanText(parser.nextText())
                     "segno" -> hasSegno = true
                     "coda" -> hasCoda = true
-                    "per-minute" -> tempo = cleanText(parser.nextText()).toIntOrNull()
+                    "per-minute" -> tempo = cleanText(parser.nextText()).toFloatOrNull()?.toInt()
                     "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let { tempo = it }
                 }
             }
