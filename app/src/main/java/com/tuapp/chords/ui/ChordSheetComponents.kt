@@ -11,12 +11,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -25,12 +23,10 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.tuapp.chords.data.MeasureAnnotationEntity
-import com.tuapp.chords.data.MusicSymbolType
 import com.tuapp.chords.parser.ChordTransposer
 import com.tuapp.chords.parser.MeasureRepeatMode
 import com.tuapp.chords.parser.ParsedMeasure
@@ -55,16 +51,11 @@ fun MeasureCell(
     modifier: Modifier = Modifier
 ) {
     val transposedChords = remember(measure.chords, transposeSemitones, targetFifths) {
-        measure.chords.map { timed ->
-            ChordTransposer.transposeChord(timed.chord, transposeSemitones, targetFifths)
-        }
+        measure.chords.map { ChordTransposer.transposeChord(it.chord, transposeSemitones, targetFifths) }
     }
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val isTwoDigitTs = (shownTimeSig?.first ?: 0) >= 10 || (shownTimeSig?.second ?: 0) >= 10
-
-    val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) {
-        modifier.zIndex(1f)
-    } else modifier
+    val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
     Box(modifier = cellModifier.defaultMinSize(minHeight = if (reserveAnnSpace) 114.dp else 86.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -96,9 +87,7 @@ fun MeasureCell(
                     drawLine(barColor, Offset(repeatStartX, topY), Offset(repeatStartX, bottomY), strokeWidth = thinW)
                     drawLine(barColor, Offset(repeatStartX + 4.dp.toPx(), topY), Offset(repeatStartX + 4.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
-                isFirstColumn -> {
-                    drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), bottomY), strokeWidth = thinW)
-                }
+                isFirstColumn -> drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), bottomY), strokeWidth = thinW)
             }
 
             val rx = size.width - 2.dp.toPx()
@@ -122,13 +111,11 @@ fun MeasureCell(
                 else -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
             }
 
-            // Corchete de casilla (1., 2., 3.) arriba del compás
             if (measure.endingNumber != null) {
                 drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), topY + 8.dp.toPx()), strokeWidth = thinW)
                 drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(size.width * 0.78f, topY), strokeWidth = thinW)
             }
 
-            // Signos de repetición de 1 compás (·/·) y 2 compases (·//·) bien grandes
             val slashW = 2.7.dp.toPx()
             val repDotR = 2.6.dp.toPx()
             when (measure.repeatMode) {
@@ -150,17 +137,11 @@ fun MeasureCell(
         }
 
         val leftPad = when {
-            shownTimeSig != null -> 3.dp
-            measure.repeatStart -> 17.dp
-            measure.doubleBarStart -> 9.dp
-            else -> 4.dp
+            shownTimeSig != null -> 3.dp; measure.repeatStart -> 17.dp; measure.doubleBarStart -> 9.dp; else -> 4.dp
         }
         val rightPad = if (measure.repeatEnd) 16.dp else 4.dp
 
-        Column(
-            modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 3.dp)
-        ) {
-            // 1. Etiquetas grandes A, B, in, V, Segno, Coda
+        Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 3.dp)) {
             Row(modifier = Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (measure.rehearsalMark != null) {
                     Box(modifier = Modifier.background(chartInk, RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
@@ -182,7 +163,6 @@ fun MeasureCell(
                 }
             }
 
-            // 2. Casillas rítmicas encima de los acordes
             if (reserveAnnSpace) {
                 val safeSlots = slotCount.coerceIn(2, 12)
                 val symSize = when { safeSlots >= 9 -> 15.sp; safeSlots >= 6 -> 18.sp; else -> 21.sp }
@@ -196,13 +176,10 @@ fun MeasureCell(
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (ann != null) {
-                                    RhythmGlyph(ann.symbolType, accentColor, symSize, ann.hasDot, Modifier.fillMaxSize())
-                                }
+                                if (ann != null) RhythmGlyph(ann.symbolType, accentColor, symSize, ann.hasDot, Modifier.fillMaxSize())
                             }
                         }
                     }
-
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val slotWidth = size.width / safeSlots.toFloat()
                         annotations.filter { it.hasTieToNext && it.slotIndex < safeSlots }.forEach { ann ->
@@ -216,20 +193,10 @@ fun MeasureCell(
                 }
             }
 
-            // 3. Zona del compás: número de casilla (1., 2., 3.) en esquina superior izquierda + acordes
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 if (measure.endingNumber != null) {
-                    Text(
-                        text = "${measure.endingNumber}.",
-                        color = chartInk,
-                        fontFamily = chordFont,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 12.sp,
-                        modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp)
-                    )
+                    Text("${measure.endingNumber}.", color = chartInk, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp))
                 }
-
                 Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     if (shownTimeSig != null) {
                         val tsRightPad = when { measure.repeatStart -> 20.dp; measure.doubleBarStart -> 12.dp; else -> 5.dp }
@@ -238,7 +205,6 @@ fun MeasureCell(
                             Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
                         }
                     }
-
                     if (measure.repeatMode == MeasureRepeatMode.NONE) {
                         if (transposedChords.isEmpty()) {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -247,29 +213,11 @@ fun MeasureCell(
                         } else {
                             val count = transposedChords.size
                             val totalChars = transposedChords.sumOf { it.length } + (if (shownTimeSig != null) 3 else 0)
-                            val rootSize = when {
-                                count >= 4 -> 18.sp
-                                count == 3 || totalChars >= 12 -> 21.sp
-                                count == 2 && totalChars >= 8 -> 25.sp
-                                count == 2 -> 29.sp
-                                else -> 38.sp
-                            }
-                            val qualSize = when {
-                                count >= 4 -> 12.sp
-                                count == 3 || totalChars >= 12 -> 14.sp
-                                count == 2 && totalChars >= 8 -> 16.sp
-                                count == 2 -> 18.sp
-                                else -> 22.sp
-                            }
-                            val bassSize = when {
-                                count >= 4 -> 11.sp
-                                count == 3 || totalChars >= 12 -> 12.sp
-                                count == 2 -> 14.sp
-                                else -> 17.sp
-                            }
+                            val rootSize = when { count >= 4 -> 18.sp; count == 3 || totalChars >= 12 -> 21.sp; count == 2 && totalChars >= 8 -> 25.sp; count == 2 -> 29.sp; else -> 38.sp }
+                            val qualSize = when { count >= 4 -> 12.sp; count == 3 || totalChars >= 12 -> 14.sp; count == 2 && totalChars >= 8 -> 16.sp; count == 2 -> 18.sp; else -> 22.sp }
+                            val bassSize = when { count >= 4 -> 11.sp; count == 3 || totalChars >= 12 -> 12.sp; count == 2 -> 14.sp; else -> 17.sp }
                             val stretch = TextGeometricTransform(scaleX = 0.72f)
                             val topOffset = if (measure.endingNumber != null) 6.dp else 0.dp
-
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = topOffset),
                                 horizontalArrangement = when { count == 1 -> Arrangement.Start; count >= 4 -> Arrangement.spacedBy(2.dp); else -> Arrangement.spacedBy(4.dp) },
@@ -281,20 +229,12 @@ fun MeasureCell(
                                         Text(
                                             text = buildAnnotatedString {
                                                 withStyle(SpanStyle(fontFamily = chordFont, fontSize = rootSize, fontWeight = FontWeight.Bold, color = chartInk, textGeometricTransform = stretch)) { append(root) }
-                                                if (qual.isNotEmpty()) {
-                                                    withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.04f), textGeometricTransform = stretch)) { append(qual) }
-                                                }
+                                                if (qual.isNotEmpty()) withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.04f), textGeometricTransform = stretch)) { append(qual) }
                                             },
-                                            maxLines = 1,
-                                            softWrap = false
+                                            maxLines = 1, softWrap = false
                                         )
                                         if (bass != null) {
-                                            Text(
-                                                text = buildAnnotatedString {
-                                                    withStyle(SpanStyle(fontFamily = chordFont, fontSize = bassSize, color = chartInk, textGeometricTransform = stretch)) { append("/$bass") }
-                                                },
-                                                lineHeight = bassSize
-                                            )
+                                            Text(buildAnnotatedString { withStyle(SpanStyle(fontFamily = chordFont, fontSize = bassSize, color = chartInk, textGeometricTransform = stretch)) { append("/$bass") } }, lineHeight = bassSize)
                                         }
                                     }
                                 }
@@ -306,51 +246,3 @@ fun MeasureCell(
         }
     }
 }
-
-@Composable
-fun RhythmGlyph(
-    symbol: MusicSymbolType,
-    color: Color,
-    fontSize: TextUnit,
-    hasDot: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    if (symbol == MusicSymbolType.TWO_EIGHTH_NOTES || symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES) {
-        val isSixteenth = symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES
-        Canvas(modifier = modifier) {
-            val w = size.width
-            val h = size.height
-            val cx1 = w * 0.28f
-            val cx2 = w * 0.68f
-            val cy = h * 0.74f
-            val rx = (w * 0.14f).coerceIn(2.2.dp.toPx(), 4.5.dp.toPx())
-            val ry = (h * 0.12f).coerceIn(1.7.dp.toPx(), 3.2.dp.toPx())
-            val stemX1 = cx1 + rx * 0.85f
-            val stemX2 = cx2 + rx * 0.85f
-            val topY = h * 0.16f
-            val stemW = 1.2.dp.toPx()
-            val beamW = 2.4.dp.toPx()
-
-            rotate(-18f, pivot = Offset(cx1, cy)) { drawOval(color, Offset(cx1 - rx, cy - ry), Size(rx * 2, ry * 2)) }
-            rotate(-18f, pivot = Offset(cx2, cy)) { drawOval(color, Offset(cx2 - rx, cy - ry), Size(rx * 2, ry * 2)) }
-            drawLine(color, Offset(stemX1, cy), Offset(stemX1, topY), strokeWidth = stemW)
-            drawLine(color, Offset(stemX2, cy), Offset(stemX2, topY), strokeWidth = stemW)
-            drawLine(color, Offset(stemX1 - stemW / 2, topY + beamW / 2), Offset(stemX2 + stemW / 2, topY + beamW / 2), strokeWidth = beamW)
-            if (isSixteenth) {
-                val beam2Y = topY + beamW * 1.95f
-                drawLine(color, Offset(stemX1 - stemW / 2, beam2Y), Offset(stemX2 + stemW / 2, beam2Y), strokeWidth = beamW)
-            }
-            if (hasDot) {
-                drawCircle(color, radius = 1.5.dp.toPx(), center = Offset(cx2 + rx + 3.dp.toPx(), cy))
-            }
-        }
-    } else {
-        val dot = if (hasDot) "\uE1E7" else ""
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text("${symbol.smuflChar}$dot", fontFamily = BravuraFontFamily, fontSize = fontSize, color = color, maxLines = 1)
-        }
-    }
-}
-
-private fun splitChordParts(chordText: String): Triple<String, String, String?> {
-    val slashParts = chordText.split("/", lim
