@@ -34,6 +34,7 @@ fun MeasureCell(
     isFirstMeasureOverall: Boolean,
     defaultBeats: Int,
     defaultBeatType: Int,
+    slotCount: Int,
     transposeSemitones: Int,
     targetFifths: Int,
     annotations: List<MeasureAnnotationEntity>,
@@ -53,65 +54,71 @@ fun MeasureCell(
     }
     val shownTimeSig = measure.timeSignatureChange
         ?: if (isFirstMeasureOverall) (defaultBeats to defaultBeatType) else null
+    val showAnnStrip = annotations.isNotEmpty() || isEditMode
 
-    Box(modifier = modifier.defaultMinSize(minHeight = 68.dp)) {
+    Box(modifier = modifier.defaultMinSize(minHeight = if (showAnnStrip) 96.dp else 68.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val topY = 18.dp.toPx()
+            val topY = if (showAnnStrip) 46.dp.toPx() else 18.dp.toPx()
             val bottomY = size.height - 4.dp.toPx()
             val midY = (topY + bottomY) / 2f
-            val barColor = chartInk.copy(alpha = 0.85f)
+            val barColor = chartInk.copy(alpha = 0.88f)
+            val thickW = 2.8.dp.toPx()
+            val thinW = 1.2.dp.toPx()
+            val dotR = 2.0.dp.toPx()
+            val dotDY = 5.2.dp.toPx()
 
             when {
                 measure.repeatStart -> {
-                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 5f)
-                    drawLine(barColor, Offset(10f, topY), Offset(10f, bottomY), strokeWidth = 2f)
-                    drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY - 10f))
-                    drawCircle(barColor, radius = 3.2f, center = Offset(18f, midY + 10f))
+                    drawLine(barColor, Offset(2.dp.toPx(), topY), Offset(2.dp.toPx(), bottomY), strokeWidth = thickW)
+                    drawLine(barColor, Offset(6.dp.toPx(), topY), Offset(6.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawCircle(barColor, radius = dotR, center = Offset(10.5.dp.toPx(), midY - dotDY))
+                    drawCircle(barColor, radius = dotR, center = Offset(10.5.dp.toPx(), midY + dotDY))
                 }
                 measure.doubleBarStart -> {
-                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2f)
-                    drawLine(barColor, Offset(7f, topY), Offset(7f, bottomY), strokeWidth = 2f)
+                    drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(5.dp.toPx(), topY), Offset(5.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
                 isFirstColumn -> {
-                    drawLine(barColor, Offset(2f, topY), Offset(2f, bottomY), strokeWidth = 2.2f)
+                    drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
             }
 
-            val rx = size.width - 2f
+            val rx = size.width - 1.5.dp.toPx()
             when {
                 measure.repeatEnd -> {
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 5f)
-                    drawLine(barColor, Offset(rx - 8f, topY), Offset(rx - 8f, bottomY), strokeWidth = 2f)
-                    drawCircle(barColor, radius = 3.2f, center = Offset(rx - 16f, midY - 10f))
-                    drawCircle(barColor, radius = 3.2f, center = Offset(rx - 16f, midY + 10f))
+                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thickW)
+                    drawLine(barColor, Offset(rx - 4.dp.toPx(), topY), Offset(rx - 4.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawCircle(barColor, radius = dotR, center = Offset(rx - 8.5.dp.toPx(), midY - dotDY))
+                    drawCircle(barColor, radius = dotR, center = Offset(rx - 8.5.dp.toPx(), midY + dotDY))
                 }
                 measure.finalBarEnd -> {
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 5f)
-                    drawLine(barColor, Offset(rx - 8f, topY), Offset(rx - 8f, bottomY), strokeWidth = 2f)
+                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thickW)
+                    drawLine(barColor, Offset(rx - 4.dp.toPx(), topY), Offset(rx - 4.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
                 measure.doubleBarEnd -> {
-                    drawLine(barColor, Offset(rx - 5f, topY), Offset(rx - 5f, bottomY), strokeWidth = 2f)
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 2f)
+                    drawLine(barColor, Offset(rx - 3.5.dp.toPx(), topY), Offset(rx - 3.5.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
                 }
-                else -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = 2.2f)
+                else -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
             }
 
             if (measure.endingNumber != null) {
-                drawLine(barColor, Offset(2f, topY - 4f), Offset(2f, topY + 8f), strokeWidth = 2f)
-                drawLine(barColor, Offset(2f, topY - 4f), Offset(size.width * 0.7f, topY - 4f), strokeWidth = 2f)
+                drawLine(barColor, Offset(1.5.dp.toPx(), topY - 3.dp.toPx()), Offset(1.5.dp.toPx(), topY + 6.dp.toPx()), strokeWidth = thinW)
+                drawLine(barColor, Offset(1.5.dp.toPx(), topY - 3.dp.toPx()), Offset(size.width * 0.7f, topY - 3.dp.toPx()), strokeWidth = thinW)
             }
         }
 
         val leftPad = when {
-            measure.repeatStart -> 13.dp
+            measure.repeatStart -> 15.dp
             measure.doubleBarStart -> 9.dp
-            else -> 7.dp
+            else -> 6.dp
         }
-        val rightPad = if (measure.repeatEnd) 13.dp else 7.dp
+        val rightPad = if (measure.repeatEnd) 14.dp else 6.dp
 
         Column(
             modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 4.dp)
         ) {
+            // 1. Etiquetas superiores ([A], 1., Segno, Coda...)
             Row(
                 modifier = Modifier.fillMaxWidth().height(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -131,6 +138,51 @@ fun MeasureCell(
                 }
             }
 
+            // 2. Anotaciones musicales ENCIMA de los acordes (3, 4, 6, 8, 9, 12...)
+            if (showAnnStrip) {
+                val safeSlots = slotCount.coerceIn(2, 12)
+                val symSize = when {
+                    safeSlots >= 9 -> 15.sp
+                    safeSlots >= 6 -> 18.sp
+                    else -> 21.sp
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(28.dp)) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        for (slot in 0 until safeSlots) {
+                            val ann = annotations.find { it.slotIndex == slot }
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxHeight().then(
+                                    if (isEditMode) {
+                                        Modifier.padding(0.5.dp).background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(3.dp)).clickable { onSlotClick(slot) }
+                                    } else Modifier
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (ann != null) {
+                                    val dot = if (ann.hasDot) "\uE1E7" else ""
+                                    Text("${ann.symbolType.smuflChar}$dot", fontFamily = BravuraFontFamily, fontSize = symSize, color = accentColor, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val slotWidth = size.width / safeSlots.toFloat()
+                        annotations.filter { it.hasTieToNext && it.slotIndex < safeSlots }.forEach { ann ->
+                            val startX = (ann.slotIndex + 0.55f) * slotWidth
+                            val endX = ((ann.slotIndex + 1.45f) * slotWidth).coerceAtMost(size.width)
+                            val y = size.height * 0.85f
+                            val path = Path().apply {
+                                moveTo(startX, y)
+                                quadraticTo((startX + endX) / 2f, y + 8.dp.toPx(), endX, y)
+                            }
+                            drawPath(path = path, color = accentColor, style = Stroke(width = 1.6.dp.toPx()))
+                        }
+                    }
+                }
+            }
+
+            // 3. Compás + Acordes
             Row(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalAlignment = Alignment.CenterVertically
@@ -162,13 +214,9 @@ fun MeasureCell(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = buildAnnotatedString {
-                                        withStyle(SpanStyle(fontFamily = chordFont, fontSize = rootSize, fontWeight = FontWeight.Bold, color = chartInk)) {
-                                            append(root)
-                                        }
+                                        withStyle(SpanStyle(fontFamily = chordFont, fontSize = rootSize, fontWeight = FontWeight.Bold, color = chartInk)) { append(root) }
                                         if (qual.isNotEmpty()) {
-                                            withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.06f))) {
-                                                append(qual)
-                                            }
+                                            withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.06f))) { append(qual) }
                                         }
                                     },
                                     maxLines = 1,
@@ -178,44 +226,6 @@ fun MeasureCell(
                                     Text("/$bass", fontFamily = chordFont, fontSize = bassSize, color = chartInk, fontWeight = FontWeight.Normal, lineHeight = bassSize)
                                 }
                             }
-                        }
-                    }
-                }
-            }
-
-            if (annotations.isNotEmpty() || isEditMode) {
-                val slotsCount = defaultBeats.coerceIn(2, 6)
-                Box(modifier = Modifier.fillMaxWidth().height(30.dp)) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        for (slot in 0 until slotsCount) {
-                            val ann = annotations.find { it.slotIndex == slot }
-                            Box(
-                                modifier = Modifier.weight(1f).fillMaxHeight().then(
-                                    if (isEditMode) {
-                                        Modifier.padding(1.dp).background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp)).clickable { onSlotClick(slot) }
-                                    } else Modifier
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (ann != null) {
-                                    val dot = if (ann.hasDot) "\uE1E7" else ""
-                                    Text("${ann.symbolType.smuflChar}$dot", fontFamily = BravuraFontFamily, fontSize = 21.sp, color = accentColor)
-                                }
-                            }
-                        }
-                    }
-
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val slotWidth = size.width / slotsCount.toFloat()
-                        annotations.filter { it.hasTieToNext }.forEach { ann ->
-                            val startX = (ann.slotIndex + 0.55f) * slotWidth
-                            val endX = ((ann.slotIndex + 1.45f) * slotWidth).coerceAtMost(size.width)
-                            val y = size.height * 0.85f
-                            val path = Path().apply {
-                                moveTo(startX, y)
-                                quadraticTo((startX + endX) / 2f, y + 10f, endX, y)
-                            }
-                            drawPath(path = path, color = accentColor, style = Stroke(width = 2.5f))
                         }
                     }
                 }
