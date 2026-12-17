@@ -35,6 +35,7 @@ fun MeasureCell(
     defaultBeats: Int,
     defaultBeatType: Int,
     slotCount: Int,
+    reserveAnnSpace: Boolean,
     transposeSemitones: Int,
     targetFifths: Int,
     annotations: List<MeasureAnnotationEntity>,
@@ -54,11 +55,10 @@ fun MeasureCell(
     }
     val shownTimeSig = measure.timeSignatureChange
         ?: if (isFirstMeasureOverall) (defaultBeats to defaultBeatType) else null
-    val showAnnStrip = annotations.isNotEmpty() || isEditMode
 
-    Box(modifier = modifier.defaultMinSize(minHeight = if (showAnnStrip) 96.dp else 68.dp)) {
+    Box(modifier = modifier.defaultMinSize(minHeight = if (reserveAnnSpace) 104.dp else 76.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val topY = if (showAnnStrip) 46.dp.toPx() else 18.dp.toPx()
+            val topY = if (reserveAnnSpace) 46.dp.toPx() else 18.dp.toPx()
             val bottomY = size.height - 4.dp.toPx()
             val midY = (topY + bottomY) / 2f
             val barColor = chartInk.copy(alpha = 0.88f)
@@ -118,7 +118,6 @@ fun MeasureCell(
         Column(
             modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 4.dp)
         ) {
-            // 1. Etiquetas superiores ([A], 1., Segno, Coda...)
             Row(
                 modifier = Modifier.fillMaxWidth().height(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -138,8 +137,8 @@ fun MeasureCell(
                 }
             }
 
-            // 2. Anotaciones musicales ENCIMA de los acordes (3, 4, 6, 8, 9, 12...)
-            if (showAnnStrip) {
+            // Espacio reservado idéntico para toda la fila cuando hay ritmo arriba
+            if (reserveAnnSpace) {
                 val safeSlots = slotCount.coerceIn(2, 12)
                 val symSize = when {
                     safeSlots >= 9 -> 15.sp
@@ -182,27 +181,26 @@ fun MeasureCell(
                 }
             }
 
-            // 3. Compás + Acordes
             Row(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (shownTimeSig != null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = 6.dp)) {
-                        Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
-                        Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp)
+                        Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
+                        Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
                     }
                 }
 
                 if (measure.isMeasureRepeat || transposedChords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("%", fontFamily = chordFont, fontSize = 20.sp, color = chartMuted, fontWeight = FontWeight.Bold)
+                        Text("%", fontFamily = chordFont, fontSize = 24.sp, color = chartMuted, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     val count = transposedChords.size
-                    val rootSize = when { count >= 3 -> 16.sp; count == 2 -> 20.sp; else -> 24.sp }
-                    val qualSize = when { count >= 3 -> 11.sp; count == 2 -> 13.sp; else -> 15.sp }
-                    val bassSize = when { count >= 3 -> 10.sp; count == 2 -> 12.sp; else -> 14.sp }
+                    val rootSize = when { count >= 3 -> 19.sp; count == 2 -> 24.sp; else -> 30.sp }
+                    val qualSize = when { count >= 3 -> 12.sp; count == 2 -> 15.sp; else -> 18.sp }
+                    val bassSize = when { count >= 3 -> 11.sp; count == 2 -> 13.sp; else -> 15.sp }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
