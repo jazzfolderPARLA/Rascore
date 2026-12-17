@@ -12,10 +12,13 @@ jobs:
       - name: Descargar código
         uses: actions/checkout@v4
 
-      - name: Descargar fuente musical BravuraText
+      - name: Descargar fuentes musicales
         run: |
           mkdir -p app/src/main/res/font
           curl -fL -o app/src/main/res/font/bravura_text.otf https://github.com/steinbergmedia/bravura/raw/master/redist/otf/BravuraText.otf
+          curl -fL -o app/src/main/res/font/petaluma_script.otf https://github.com/steinbergmedia/petaluma/raw/master/redist/otf/PetalumaScript.otf
+          curl -fL -o app/src/main/res/font/barlow_condensed_regular.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Regular.ttf
+          curl -fL -o app/src/main/res/font/barlow_condensed_bold.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Bold.ttf
 
       - name: Configurar Java 17
         uses: actions/setup-java@v4
