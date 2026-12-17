@@ -2,7 +2,9 @@ package com.tuapp.chords.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
@@ -29,35 +31,19 @@ fun TransposeBottomSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("Transportar a tonalidad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Original: ${originalKey.label}  •  Actual: $activeKeyLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Original: ${originalKey.label}  •  Actual: $activeKeyLabel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = onResetOriginal) {
-                    Text("Original")
-                }
+                TextButton(onClick = onResetOriginal) { Text("Original") }
             }
 
             keys.chunked(4).forEach { rowKeys ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rowKeys.forEach { key ->
                         val isSelected = key.label == activeKeyLabel
                         OutlinedButton(
@@ -65,13 +51,9 @@ fun TransposeBottomSheet(
                             modifier = Modifier.weight(1f),
                             colors = if (isSelected) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
                             border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(key.label, fontWeight = FontWeight.Bold)
-                        }
+                        ) { Text(key.label, fontWeight = FontWeight.Bold) }
                     }
-                    repeat(4 - rowKeys.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+                    repeat(4 - rowKeys.size) { Spacer(modifier = Modifier.weight(1f)) }
                 }
             }
         }
@@ -82,36 +64,37 @@ fun TransposeBottomSheet(
 @Composable
 fun AnnotationPickerSheet(
     measureNumber: Int,
-    slotIndex: Int,
-    existingAnnotation: MeasureAnnotationEntity?,
-    onConfirm: (MusicSymbolType, Boolean, Boolean) -> Unit,
-    onDelete: () -> Unit,
+    initialSlotIndex: Int,
+    currentSlotCount: Int,
+    annotationsInMeasure: List<MeasureAnnotationEntity>,
+    onChangeSlotCount: (Int) -> Unit,
+    onConfirm: (slotIndex: Int, MusicSymbolType, Boolean, Boolean) -> Unit,
+    onDelete: (slotIndex: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedSymbol by remember { mutableStateOf(existingAnnotation?.symbolType ?: MusicSymbolType.QUARTER_NOTE) }
-    var hasDot by remember { mutableStateOf(existingAnnotation?.hasDot ?: false) }
-    var hasTie by remember { mutableStateOf(existingAnnotation?.hasTieToNext ?: false) }
+    var slotCount by remember { mutableIntStateOf(currentSlotCount) }
+    var selectedSlot by remember { mutableIntStateOf(initialSlotIndex.coerceIn(0, slotCount - 1)) }
+    val existing = annotationsInMeasure.find { it.slotIndex == selectedSlot }
+
+    var selectedSymbol by remember(selectedSlot) { mutableStateOf(existing?.symbolType ?: MusicSymbolType.QUARTER_NOTE) }
+    var hasDot by remember(selectedSlot) { mutableStateOf(existing?.hasDot ?: false) }
+    var hasTie by remember(selectedSlot) { mutableStateOf(existing?.hasTieToNext ?: false) }
+
+    val subdivisionOptions = listOf(3, 4, 6, 8, 9, 12)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Compás $measureNumber • Pulso ${slotIndex + 1}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                if (existingAnnotation != null) {
-                    TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Compás $measureNumber • Casilla ${selectedSlot + 1}/$slotCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (existing != null) {
+                    TextButton(onClick = { onDelete(selectedSlot) }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                         Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Borrar")
@@ -119,11 +102,48 @@ fun AnnotationPickerSheet(
                 }
             }
 
+            // Selector de subdivisión: 3, 4, 6, 8, 9, 12 casillas
+            Text("Subdivisión del compás:", style = MaterialTheme.typography.labelLarge)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                subdivisionOptions.forEach { count ->
+                    val active = slotCount == count
+                    FilledTonalButton(
+                        onClick = {
+                            slotCount = count
+                            if (selectedSlot >= count) selectedSlot = count - 1
+                            onChangeSlotCount(count)
+                        },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        colors = if (active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
+                    ) { Text("$count", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                }
+            }
+
+            // Selector cómodo de casilla (útil cuando hay 8, 9 o 12 casillas)
+            Text("Casilla del compás:", style = MaterialTheme.typography.labelLarge)
+            (0 until slotCount).toList().chunked(6).forEach { rowSlots ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rowSlots.forEach { s ->
+                        val hasAnn = annotationsInMeasure.any { it.slotIndex == s }
+                        val isSel = s == selectedSlot
+                        OutlinedButton(
+                            onClick = { selectedSlot = s },
+                            modifier = Modifier.weight(1f).height(34.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = when {
+                                isSel -> ButtonDefaults.buttonColors()
+                                hasAnn -> ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f))
+                                else -> ButtonDefaults.outlinedButtonColors()
+                            }
+                        ) { Text("${s + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    repeat(6 - rowSlots.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+
             MusicSymbolType.entries.chunked(4).forEach { rowSymbols ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rowSymbols.forEach { sym ->
                         val isSelected = sym == selectedSymbol
                         Surface(
@@ -133,31 +153,16 @@ fun AnnotationPickerSheet(
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = sym.smuflChar,
-                                    fontFamily = BravuraFontFamily,
-                                    fontSize = 28.sp
-                                )
-                                Text(
-                                    text = sym.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Column(modifier = Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(sym.smuflChar, fontFamily = BravuraFontFamily, fontSize = 26.sp)
+                                Text(sym.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilterChip(
                     selected = hasDot,
                     onClick = { hasDot = !hasDot },
@@ -174,10 +179,10 @@ fun AnnotationPickerSheet(
             }
 
             Button(
-                onClick = { onConfirm(selectedSymbol, hasDot, hasTie) },
+                onClick = { onConfirm(selectedSlot, selectedSymbol, hasDot, hasTie) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Guardar en compás")
+                Text("Guardar en casilla ${selectedSlot + 1}")
             }
         }
     }
