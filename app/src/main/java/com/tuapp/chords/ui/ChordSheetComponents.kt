@@ -36,6 +36,7 @@ fun MeasureCell(
     measure: ParsedMeasure,
     isFirstColumn: Boolean,
     hideTimeSigInside: Boolean,
+    nextHasLeftBar: Boolean,
     slotCount: Int,
     reserveAnnSpace: Boolean,
     transposeSemitones: Int,
@@ -108,7 +109,7 @@ fun MeasureCell(
                     drawLine(barColor, Offset(rx - 4.dp.toPx(), topY), Offset(rx - 4.dp.toPx(), bottomY), strokeWidth = thinW)
                     drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
                 }
-                else -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
+                !nextHasLeftBar -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
             }
 
             if (measure.endingNumber != null) {
@@ -137,9 +138,9 @@ fun MeasureCell(
         }
 
         val leftPad = when {
-            shownTimeSig != null -> 3.dp; measure.repeatStart -> 17.dp; measure.doubleBarStart -> 9.dp; else -> 4.dp
+            shownTimeSig != null -> 3.dp; measure.repeatStart -> 20.dp; measure.doubleBarStart -> 10.dp; else -> 5.dp
         }
-        val rightPad = if (measure.repeatEnd) 16.dp else 4.dp
+        val rightPad = if (measure.repeatEnd) 16.dp else 5.dp
 
         Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 3.dp)) {
             Row(modifier = Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,15 +151,19 @@ fun MeasureCell(
                     Spacer(Modifier.width(4.dp))
                 }
                 if (measure.staffText != null) {
-                    if (measure.staffText.contains("𝄋")) {
-                        Text("\uE047", color = chartInk, fontFamily = BravuraFontFamily, fontSize = 16.sp, lineHeight = 16.sp)
-                        val cleanExtra = measure.staffText.replace("𝄋", "").trim()
-                        if (cleanExtra.isNotEmpty()) {
-                            Spacer(Modifier.width(3.dp))
-                            Text(cleanExtra, color = accentColor, fontFamily = chordFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    } else {
-                        Text(measure.staffText, color = accentColor, fontFamily = chordFont, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val hasSegno = measure.staffText.contains("𝄋")
+                    val hasCoda = measure.staffText.contains("⊕")
+                    if (hasSegno) {
+                        Text("\uE047", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    if (hasCoda) {
+                        Text("\uE048", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    val cleanExtra = measure.staffText.replace("𝄋", "").replace("⊕", "").trim()
+                    if (cleanExtra.isNotEmpty()) {
+                        Text(cleanExtra, color = accentColor, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -213,9 +218,28 @@ fun MeasureCell(
                         } else {
                             val count = transposedChords.size
                             val totalChars = transposedChords.sumOf { it.length } + (if (shownTimeSig != null) 3 else 0)
-                            val rootSize = when { count >= 4 -> 18.sp; count == 3 || totalChars >= 12 -> 21.sp; count == 2 && totalChars >= 8 -> 25.sp; count == 2 -> 29.sp; else -> 38.sp }
-                            val qualSize = when { count >= 4 -> 12.sp; count == 3 || totalChars >= 12 -> 14.sp; count == 2 && totalChars >= 8 -> 16.sp; count == 2 -> 18.sp; else -> 22.sp }
-                            val bassSize = when { count >= 4 -> 11.sp; count == 3 || totalChars >= 12 -> 12.sp; count == 2 -> 14.sp; else -> 17.sp }
+                            val rootSize = when {
+                                count >= 4 -> 17.sp
+                                count == 3 || totalChars >= 12 -> 20.sp
+                                count == 2 && totalChars >= 6 -> 22.sp
+                                count == 2 -> 27.sp
+                                totalChars >= 6 -> 28.sp
+                                else -> 36.sp
+                            }
+                            val qualSize = when {
+                                count >= 4 -> 11.sp
+                                count == 3 || totalChars >= 12 -> 13.sp
+                                count == 2 && totalChars >= 6 -> 14.sp
+                                count == 2 -> 17.sp
+                                totalChars >= 6 -> 16.sp
+                                else -> 21.sp
+                            }
+                            val bassSize = when {
+                                count >= 4 -> 10.sp
+                                count == 3 || totalChars >= 12 -> 12.sp
+                                count == 2 -> 13.sp
+                                else -> 16.sp
+                            }
                             val stretch = TextGeometricTransform(scaleX = 0.72f)
                             val topOffset = if (measure.endingNumber != null) 6.dp else 0.dp
                             Row(
