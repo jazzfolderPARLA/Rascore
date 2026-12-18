@@ -185,7 +185,6 @@ fun ChordSheetScreen(
                     ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
 
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    // Carril izquierdo fijo para 4/4, 2/4, 12/8: así TODAS las barras empiezan en la misma línea vertical
                     Column(
                         modifier = Modifier.width(17.dp).fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -205,11 +204,14 @@ fun ChordSheetScreen(
                     for (col in 0 until 4) {
                         val measure = rowMeasures.getOrNull(col)
                         if (measure != null) {
+                            val nextM = rowMeasures.getOrNull(col + 1)
+                            val nextHasLeftBar = nextM != null && nextM.timeSignatureChange == null && (nextM.repeatStart || nextM.doubleBarStart)
                             val slots = gridsByMeasure[measure.number] ?: defaultSlots
                             MeasureCell(
                                 measure = measure,
                                 isFirstColumn = (col == 0),
                                 hideTimeSigInside = (col == 0),
+                                nextHasLeftBar = nextHasLeftBar,
                                 slotCount = slots,
                                 reserveAnnSpace = rowHasAnnotations,
                                 transposeSemitones = transposeSemitones,
