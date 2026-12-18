@@ -59,8 +59,8 @@ internal object MusicXmlTagReaders {
 
     fun cleanText(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
 
-    fun normalizeRehearsal(raw: String): String = when (raw) {
-        "i" -> "in"
+    fun normalizeRehearsal(raw: String): String = when (raw.lowercase()) {
+        "i", "in" -> "IN"
         "v" -> "V"
         else -> raw
     }
@@ -203,7 +203,7 @@ internal object MusicXmlTagReaders {
         }
 
         val step = rootStep ?: return null to 0
-        var baseQuality = when (kindTextAttr) {
+        val baseQuality = when (kindTextAttr) {
             null -> mapKindToText(kindName)
             "maj7" -> "Δ"
             "m" -> "-"
