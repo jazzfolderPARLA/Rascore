@@ -20,6 +20,13 @@ object ChordTransposer {
         semitoneShift: Int,
         targetFifths: Int
     ): String {
+        if (semitoneShift % 12 == 0) {
+            val origAcc = when { chord.rootAlter > 0 -> "#"; chord.rootAlter < 0 -> "b"; else -> "" }
+            val bassAcc = when { chord.bassAlter > 0 -> "#"; chord.bassAlter < 0 -> "b"; else -> "" }
+            val newBass = chord.bassStep?.let { "/$it$bassAcc" } ?: ""
+            return "${chord.rootStep}$origAcc${chord.qualityText}$newBass"
+        }
+
         val useFlats = targetFifths < 0
         val newRoot = transposeNote(chord.rootStep, chord.rootAlter, semitoneShift, useFlats)
         val newBass = chord.bassStep?.let {
