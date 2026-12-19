@@ -99,12 +99,10 @@ object PdfExporter {
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
 
-            val topStripH = if (hasTopMarks) 20f else 0f
-            val annH = if (hasAnyAnn) 25f else 0f
-            val topReserve = (if (hasTopMarks) 23f else 9f) + annH
+            val topBand = if (hasTopMarks || hasAnyAnn) 20f else 8f
             val barH = 44f
             val bottomReserve = if (hasBottomSpace) 19f else 3f
-            val rowH = topReserve + barH + bottomReserve
+            val rowH = topBand + barH + bottomReserve
 
             if (y + rowH > PAGE_H - MARGIN_BOT) {
                 pdf.finishPage(page)
@@ -116,7 +114,7 @@ object PdfExporter {
             val gutterTs = row.firstOrNull()?.timeSignatureChange
                 ?: if (rIdx == 0) (song.beatsPerMeasure to song.beatType) else null
             if (gutterTs != null) {
-                val barTop = y + topReserve
+                val barTop = y + topBand
                 val barBot = barTop + barH
                 ChordRenderer.drawTimeSignature(
                     canvas = canvas,
@@ -142,8 +140,7 @@ object PdfExporter {
                     x = MARGIN_X + GUTTER_W + col * cellW,
                     y = y,
                     w = cellW,
-                    topStripH = topStripH,
-                    topReserve = topReserve,
+                    topBand = topBand,
                     barH = barH,
                     bottomReserve = bottomReserve,
                     isFirstCol = (col == 0),
@@ -158,7 +155,7 @@ object PdfExporter {
                     bravuraTf = bravuraTf
                 )
             }
-            y += rowH + 8f
+            y += rowH + 7f
         }
 
         pdf.finishPage(page)
@@ -195,8 +192,7 @@ object PdfExporter {
         x: Float,
         y: Float,
         w: Float,
-        topStripH: Float,
-        topReserve: Float,
+        topBand: Float,
         barH: Float,
         bottomReserve: Float,
         isFirstCol: Boolean,
@@ -210,7 +206,7 @@ object PdfExporter {
         chordTf: Typeface,
         bravuraTf: Typeface
     ) {
-        val barTop = y + topReserve
+        val barTop = y + topBand
         val barBot = barTop + barH
         val midY = (barTop + barBot) / 2f
         val crimson = Color.rgb(198, 40, 40)
@@ -273,17 +269,19 @@ object PdfExporter {
             !nextHasLeftBar -> canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP)
         }
 
-        if (topStripH > 0f && (m.rehearsalMark != null || m.hasSegno || m.hasCoda || !m.staffText.isNullOrBlank())) {
-            ChordRenderer.drawTopStrip(
+        val hasTopMarks = m.rehearsalMark != null || m.hasSegno || m.hasCoda || !m.staffText.isNullOrBlank()
+        var topMarksWidth = 0f
+        if (hasTopMarks) {
+            topMarksWidth = ChordRenderer.drawTopStrip(
                 canvas = canvas,
                 rehearsalMark = m.rehearsalMark,
                 hasSegno = m.hasSegno,
                 hasCoda = m.hasCoda,
                 extraText = m.staffText,
-                startX = x + 2.5f,
+                startX = x + 1.5f,
                 maxRight = x + w - 2f,
                 stripTop = y,
-                stripBottom = y + topStripH,
+                stripBottom = barTop - 1.5f,
                 chordTypeface = chordTf,
                 bravuraTypeface = bravuraTf,
                 badgeBgColor = Color.BLACK,
@@ -292,14 +290,16 @@ object PdfExporter {
             )
         }
 
+        val hasEndingLabel = (m.endingRole == EndingSpanRole.START || m.endingRole == EndingSpanRole.SINGLE) &&
+            !m.endingNumber.isNullOrBlank()
         drawEndingBracket(canvas, m, x, w, barTop, isFirstCol, prevHasRepeatEnd, repeatEndOuterX, lineP, chordTf)
 
         if (anns.isNotEmpty()) {
-            val annBoxTop = y + topStripH + 2f
-            val annBoxH = (barTop - 3f - annBoxTop).coerceAtLeast(10f)
+            val annBoxTop = y
+            val annBoxH = (barTop - 1.5f - annBoxTop).coerceAtLeast(10f)
             val tieP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = crimson; style = Paint.Style.STROKE; strokeWidth = 1.2f }
-            val innerL = x + 6f
-            val slotW = (w - 12f) / slotCount.coerceAtLeast(1)
+            val innerL = x + maxOf(6f, if (hasTopMarks) topMarksWidth + 4f else 0f)
+            val slotW = ((x + w - 6f) - innerL).coerceAtLeast(12f) / slotCount.coerceAtLeast(1)
             anns.forEach { ann ->
                 val slotLeft = innerL + ann.slotIndex * slotW
                 ChordRenderer.drawRhythmSymbol(
@@ -315,10 +315,10 @@ object PdfExporter {
                 )
                 if (ann.hasTieToNext) {
                     val cx = slotLeft + slotW / 2f
-                    val tieY = annBoxTop + annBoxH * 0.88f
+                    val tieY = annBoxTop + annBoxH * 0.90f
                     val path = Path().apply {
                         moveTo(cx + 2f, tieY)
-                        quadTo(cx + slotW * 0.5f, tieY + 5f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), tieY)
+                        quadTo(cx + slotW * 0.5f, tieY + 3.5f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), tieY)
                     }
                     canvas.drawPath(path, tieP)
                 }
@@ -393,7 +393,8 @@ object PdfExporter {
                         barHeight = barH,
                         chordTypeface = chordTf,
                         bravuraTypeface = bravuraTf,
-                        color = Color.BLACK
+                        color = Color.BLACK,
+                        hasEndingLabel = hasEndingLabel
                     )
                 }
             }
@@ -464,10 +465,4 @@ object PdfExporter {
         var current = mutableListOf<ParsedMeasure>()
         for (m in measures) {
             if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
-            current.add(m)
-            if (current.size == 4) { rows.add(current); current = mutableListOf() }
-        }
-        if (current.isNotEmpty()) rows.add(current)
-        return rows
-    }
-}
+            current.add(
