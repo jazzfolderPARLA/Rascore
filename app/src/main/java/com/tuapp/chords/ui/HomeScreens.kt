@@ -1,12 +1,16 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -14,7 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +59,18 @@ fun HomeScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     val context = LocalContext.current
+    val appIconBitmap = remember(context) {
+        runCatching {
+            val drawable = context.packageManager.getApplicationIcon(context.applicationInfo)
+            val sizePx = 96
+            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = AndroidCanvas(bmp)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            bmp.asImageBitmap()
+        }.getOrNull()
+    }
+
     val songs by database.songDao().observeAllSongs().collectAsState(initial = emptyList())
     val setlists by database.setlistDao().observeAllSetlists().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
@@ -68,7 +86,21 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Rascore", fontWeight = FontWeight.Bold) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (appIconBitmap != null) {
+                            Image(
+                                bitmap = appIconBitmap,
+                                contentDescription = "RaScore",
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("RaScore", fontWeight = FontWeight.Bold)
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = Color.White,
@@ -320,7 +352,7 @@ fun HomeScreen(
                     modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistXmlZip(setlist) }
                 )
                 ListItem(
-                    headlineContent = { Text("Exportar paquete Rascore (.zip)") },
+                    headlineContent = { Text("Exportar paquete RaScore (.zip)") },
                     supportingContent = { Text("Para compartir con otro móvil con tonos y anotaciones") },
                     leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
                     modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistBundle(setlist) }
