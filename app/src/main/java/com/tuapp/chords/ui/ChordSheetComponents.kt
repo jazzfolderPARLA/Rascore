@@ -46,11 +46,9 @@ fun MeasureCell(
     reserveAnnSpace: Boolean,
     reserveBottomSpace: Boolean,
     barHeightDp: Dp = 56.dp,
-    topStripDp: Dp = 18.dp,
-    topGapDp: Dp = 3.dp,
-    plainTopDp: Dp = 6.dp,
-    annHeightDp: Dp = 24.dp,
-    bottomBandDp: Dp = 16.dp,
+    topBandDp: Dp = 18.dp,
+    plainTopDp: Dp = 4.dp,
+    bottomBandDp: Dp = 17.dp,
     plainBottomDp: Dp = 2.dp,
     transposeSemitones: Int,
     targetFifths: Int,
@@ -72,10 +70,14 @@ fun MeasureCell(
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
-    val topHeaderDp = if (reserveTopSpace) topStripDp + topGapDp else plainTopDp
-    val topBarOffsetDp = topHeaderDp + (if (reserveAnnSpace) annHeightDp else 0.dp)
+    val hasTopBand = reserveTopSpace || reserveAnnSpace
+    val topBarOffsetDp = if (hasTopBand) topBandDp else plainTopDp
     val bottomPadDp = if (reserveBottomSpace) bottomBandDp else plainBottomDp
     val totalCellHeightDp = topBarOffsetDp + barHeightDp + bottomPadDp
+
+    val hasTopMarks = measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || !measure.staffText.isNullOrBlank()
+    val hasEndingLabel = (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) &&
+        !measure.endingNumber.isNullOrBlank()
 
     Box(modifier = cellModifier.height(totalCellHeightDp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -139,7 +141,7 @@ fun MeasureCell(
                 !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
             }
 
-            if (reserveTopSpace && (measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || !measure.staffText.isNullOrBlank())) {
+            if (hasTopMarks) {
                 drawIntoCanvas { canvas ->
                     ChordRenderer.drawTopStrip(
                         canvas = canvas.nativeCanvas,
@@ -147,10 +149,10 @@ fun MeasureCell(
                         hasSegno = measure.hasSegno,
                         hasCoda = measure.hasCoda,
                         extraText = measure.staffText,
-                        startX = 3.dp.toPx(),
+                        startX = 1.5.dp.toPx(),
                         maxRight = size.width - 2.dp.toPx(),
-                        stripTop = 0.5.dp.toPx(),
-                        stripBottom = topStripDp.toPx(),
+                        stripTop = (topY - topBandDp.toPx()).coerceAtLeast(0f),
+                        stripBottom = topY - 1.dp.toPx(),
                         chordTypeface = chordTypeface,
                         bravuraTypeface = bravuraTypeface,
                         badgeBgColor = chartInk.toArgb(),
@@ -244,7 +246,7 @@ fun MeasureCell(
                         if (transposedChords.isEmpty()) {
                             val ncPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 typeface = chordTypeface
-                                textSize = (barH * 0.34f).coerceAtLeast(13.sp.toPx())
+                                textSize = (barH * 0.36f).coerceAtLeast(13.sp.toPx())
                                 color = chartMuted.toArgb()
                                 textAlign = Paint.Align.CENTER
                             }
@@ -259,7 +261,8 @@ fun MeasureCell(
                                 barHeight = barH,
                                 chordTypeface = chordTypeface,
                                 bravuraTypeface = bravuraTypeface,
-                                color = chartInk.toArgb()
+                                color = chartInk.toArgb(),
+                                hasEndingLabel = hasEndingLabel
                             )
                         }
                     }
@@ -290,6 +293,7 @@ fun MeasureCell(
         }
 
         val leftPad = when {
+            hasTopMarks && reserveAnnSpace -> 22.dp
             measure.repeatStart -> 20.dp
             measure.doubleBarStart -> 10.dp
             prevHasRepeatEnd -> 6.dp
@@ -298,11 +302,9 @@ fun MeasureCell(
         val rightPad = if (measure.repeatEnd) 18.dp else 5.dp
 
         Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPadDp)) {
-            Spacer(Modifier.height(topHeaderDp))
-
             if (reserveAnnSpace) {
                 val safeSlots = slotCount.coerceIn(2, 12)
-                Box(modifier = Modifier.fillMaxWidth().height(annHeightDp)) {
+                Box(modifier = Modifier.fillMaxWidth().height(topBandDp)) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         for (slot in 0 until safeSlots) {
                             val ann = annotations.find { it.slotIndex == slot }
@@ -321,25 +323,25 @@ fun MeasureCell(
                         annotations.filter { it.hasTieToNext && it.slotIndex < safeSlots }.forEach { ann ->
                             val startX = (ann.slotIndex + 0.55f) * slotWidth
                             val endX = ((ann.slotIndex + 1.45f) * slotWidth).coerceAtMost(size.width)
-                            val y = size.height * 0.88f
-                            val path = Path().apply { moveTo(startX, y); quadraticTo((startX + endX) / 2f, y + 6.dp.toPx(), endX, y) }
-                            drawPath(path = path, color = accentColor, style = Stroke(width = 1.5.dp.toPx()))
+                            val y = size.height * 0.90f
+                            val path = Path().apply { moveTo(startX, y); quadraticTo((startX + endX) / 2f, y + 4.dp.toPx(), endX, y) }
+                            drawPath(path = path, color = accentColor, style = Stroke(width = 1.4.dp.toPx()))
                         }
                     }
                 }
+            } else {
+                Spacer(Modifier.height(topBarOffsetDp))
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if ((measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) &&
-                    !measure.endingNumber.isNullOrBlank()
-                ) {
+                if (hasEndingLabel) {
                     Text(
                         "${measure.endingNumber}.",
                         color = chartInk,
                         fontFamily = chordFont,
-                        fontSize = if (barHeightDp < 46.dp) 11.sp else 12.5.sp,
+                        fontSize = if (barHeightDp < 46.dp) 10.5.sp else 12.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 12.sp,
+                        lineHeight = 11.sp,
                         modifier = Modifier.align(Alignment.TopStart).padding(top = 1.dp, start = 1.dp)
                     )
                 }
