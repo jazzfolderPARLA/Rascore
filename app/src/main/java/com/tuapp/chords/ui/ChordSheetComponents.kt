@@ -1,5 +1,7 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,14 +17,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -44,6 +44,8 @@ fun MeasureCell(
     annotations: List<MeasureAnnotationEntity>,
     isEditMode: Boolean,
     chordFont: FontFamily,
+    chordTypeface: Typeface,
+    bravuraTypeface: Typeface,
     chartBg: Color,
     chartInk: Color,
     chartMuted: Color,
@@ -52,7 +54,7 @@ fun MeasureCell(
     modifier: Modifier = Modifier
 ) {
     val transposedChords = remember(measure.chords, transposeSemitones, targetFifths) {
-        measure.chords.map { ChordTransposer.transposeChord(it.chord, transposeSemitones, targetFifths) }
+        measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths) }
     }
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val isTwoDigitTs = (shownTimeSig?.first ?: 0) >= 10 || (shownTimeSig?.second ?: 0) >= 10
@@ -133,12 +135,59 @@ fun MeasureCell(
                     drawCircle(barColor, radius = repDotR, center = Offset(cx - 9.5.dp.toPx(), midY - 4.dp.toPx()))
                     drawCircle(barColor, radius = repDotR, center = Offset(cx + 9.5.dp.toPx(), midY + 4.dp.toPx()))
                 }
-                else -> {}
+                MeasureRepeatMode.TWO_BAR_FIRST -> {}
+                MeasureRepeatMode.NONE -> {
+                    val tsReserve = if (shownTimeSig != null) {
+                        if (isTwoDigitTs) 22.dp.toPx() else 17.dp.toPx()
+                    } else 0f
+                    val barLeftReserve = when {
+                        measure.repeatStart -> repeatStartX + 15.dp.toPx()
+                        measure.doubleBarStart -> repeatStartX + 7.dp.toPx()
+                        isFirstColumn -> 5.dp.toPx()
+                        else -> 4.dp.toPx()
+                    }
+                    val innerLeft = maxOf(barLeftReserve, tsReserve) + 2.dp.toPx()
+                    val rightReserve = when {
+                        measure.repeatEnd -> 17.dp.toPx()
+                        measure.finalBarEnd -> 10.dp.toPx()
+                        measure.doubleBarEnd -> 9.dp.toPx()
+                        else -> 5.dp.toPx()
+                    }
+                    val innerRight = size.width - rightReserve
+
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        if (transposedChords.isEmpty()) {
+                            val ncPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                typeface = chordTypeface
+                                textSize = 18.sp.toPx()
+                                color = chartMuted.toArgb()
+                                textAlign = Paint.Align.CENTER
+                            }
+                            nc.drawText("N.C.", (innerLeft + innerRight) / 2f, midY + 6.dp.toPx(), ncPaint)
+                        } else {
+                            ChordRenderer.drawMeasureChords(
+                                canvas = nc,
+                                chords = transposedChords,
+                                innerLeft = innerLeft,
+                                innerRight = innerRight,
+                                midY = midY,
+                                barHeight = bottomY - topY,
+                                chordTypeface = chordTypeface,
+                                bravuraTypeface = bravuraTypeface,
+                                color = chartInk.toArgb()
+                            )
+                        }
+                    }
+                }
             }
         }
 
         val leftPad = when {
-            shownTimeSig != null -> 3.dp; measure.repeatStart -> 20.dp; measure.doubleBarStart -> 10.dp; else -> 5.dp
+            shownTimeSig != null -> 3.dp
+            measure.repeatStart -> 20.dp
+            measure.doubleBarStart -> 10.dp
+            else -> 5.dp
         }
         val rightPad = if (measure.repeatEnd) 16.dp else 5.dp
 
@@ -150,9 +199,16 @@ fun MeasureCell(
                     }
                     Spacer(Modifier.width(4.dp))
                 }
-                if (measure.staffText != null) {
-                    val hasSegno = measure.staffText.contains("𝄋")
-                    val hasCoda = measure.staffText.contains("⊕")
+                val legacyTop = buildString {
+                    if (measure.hasSegno) append("𝄋 ")
+                    if (measure.hasCoda) append("⊕ ")
+                    if (!measure.bottomText.isNullOrBlank()) append("${measure.bottomText} ")
+                    if (!measure.repeatCountText.isNullOrBlank()) append("${measure.repeatCountText} ")
+                    if (!measure.staffText.isNullOrBlank()) append(measure.staffText)
+                }.trim()
+                if (legacyTop.isNotEmpty()) {
+                    val hasSegno = legacyTop.contains("𝄋")
+                    val hasCoda = legacyTop.contains("⊕")
                     if (hasSegno) {
                         Text("\uE047", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
                         Spacer(Modifier.width(3.dp))
@@ -161,7 +217,7 @@ fun MeasureCell(
                         Text("\uE048", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
                         Spacer(Modifier.width(3.dp))
                     }
-                    val cleanExtra = measure.staffText.replace("𝄋", "").replace("⊕", "").trim()
+                    val cleanExtra = legacyTop.replace("𝄋", "").replace("⊕", "").trim()
                     if (cleanExtra.isNotEmpty()) {
                         Text(cleanExtra, color = accentColor, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -202,68 +258,13 @@ fun MeasureCell(
                 if (measure.endingNumber != null) {
                     Text("${measure.endingNumber}.", color = chartInk, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp))
                 }
-                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    if (shownTimeSig != null) {
-                        val tsRightPad = when { measure.repeatStart -> 20.dp; measure.doubleBarStart -> 12.dp; else -> 5.dp }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = tsRightPad)) {
-                            Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                            Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                        }
-                    }
-                    if (measure.repeatMode == MeasureRepeatMode.NONE) {
-                        if (transposedChords.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Text("N.C.", fontFamily = chordFont, fontSize = 19.sp, color = chartMuted, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            val count = transposedChords.size
-                            val totalChars = transposedChords.sumOf { it.length } + (if (shownTimeSig != null) 3 else 0)
-                            val rootSize = when {
-                                count >= 4 -> 17.sp
-                                count == 3 || totalChars >= 12 -> 20.sp
-                                count == 2 && totalChars >= 6 -> 22.sp
-                                count == 2 -> 27.sp
-                                totalChars >= 6 -> 28.sp
-                                else -> 36.sp
-                            }
-                            val qualSize = when {
-                                count >= 4 -> 11.sp
-                                count == 3 || totalChars >= 12 -> 13.sp
-                                count == 2 && totalChars >= 6 -> 14.sp
-                                count == 2 -> 17.sp
-                                totalChars >= 6 -> 16.sp
-                                else -> 21.sp
-                            }
-                            val bassSize = when {
-                                count >= 4 -> 10.sp
-                                count == 3 || totalChars >= 12 -> 12.sp
-                                count == 2 -> 13.sp
-                                else -> 16.sp
-                            }
-                            val stretch = TextGeometricTransform(scaleX = 0.72f)
-                            val topOffset = if (measure.endingNumber != null) 6.dp else 0.dp
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = topOffset),
-                                horizontalArrangement = when { count == 1 -> Arrangement.Start; count >= 4 -> Arrangement.spacedBy(2.dp); else -> Arrangement.spacedBy(4.dp) },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                transposedChords.forEach { chordText ->
-                                    val (root, qual, bass) = splitChordParts(chordText)
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = buildAnnotatedString {
-                                                withStyle(SpanStyle(fontFamily = chordFont, fontSize = rootSize, fontWeight = FontWeight.Bold, color = chartInk, textGeometricTransform = stretch)) { append(root) }
-                                                if (qual.isNotEmpty()) withStyle(SpanStyle(fontFamily = chordFont, fontSize = qualSize, fontWeight = FontWeight.Normal, color = chartInk, baselineShift = BaselineShift(-0.04f), textGeometricTransform = stretch)) { append(qual) }
-                                            },
-                                            maxLines = 1, softWrap = false
-                                        )
-                                        if (bass != null) {
-                                            Text(buildAnnotatedString { withStyle(SpanStyle(fontFamily = chordFont, fontSize = bassSize, color = chartInk, textGeometricTransform = stretch)) { append("/$bass") } }, lineHeight = bassSize)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                if (shownTimeSig != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    ) {
+                        Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
+                        Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
                     }
                 }
             }
