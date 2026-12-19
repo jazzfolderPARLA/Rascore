@@ -46,13 +46,30 @@ sealed interface ExportRequest {
 }
 
 private val DarkStageColors = darkColorScheme(
-    primary = Color(0xFF64B5F6), background = Color(0xFF0A0A0D), surface = Color(0xFF121217),
-    surfaceVariant = Color(0xFF1E1E26), onBackground = Color(0xFFF3F3F5), onSurface = Color(0xFFF3F3F5)
+    primary = Color(0xFFE66000),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF662A00),
+    onPrimaryContainer = Color(0xFFFFDCC2),
+    secondary = Color(0xFFFF8C24),
+    background = Color(0xFF0A0A0D),
+    surface = Color(0xFF121217),
+    surfaceVariant = Color(0xFF1E1E26),
+    onBackground = Color(0xFFF3F3F5),
+    onSurface = Color(0xFFF3F3F5)
 )
 
 private val WarmPaperColors = lightColorScheme(
-    primary = Color(0xFF1E5F9E), background = Color(0xFFF6F1E7), surface = Color(0xFFF6F1E7),
-    surfaceVariant = Color(0xFFE9E1D2), onBackground = Color(0xFF23201B), onSurface = Color(0xFF23201B), onSurfaceVariant = Color(0xFF5C564D)
+    primary = Color(0xFFE66000),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCC2),
+    onPrimaryContainer = Color(0xFF331400),
+    secondary = Color(0xFFB84D00),
+    background = Color(0xFFF6F1E7),
+    surface = Color(0xFFF6F1E7),
+    surfaceVariant = Color(0xFFE9E1D2),
+    onBackground = Color(0xFF23201B),
+    onSurface = Color(0xFF23201B),
+    onSurfaceVariant = Color(0xFF5C564D)
 )
 
 class MainActivity : ComponentActivity() {
