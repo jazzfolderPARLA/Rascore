@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +36,11 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -56,7 +62,6 @@ fun SettingsScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            // --- 1. APARIENCIA ---
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Apariencia de lectura", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
@@ -79,7 +84,6 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // --- 2. TIPO DE LETRA ---
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Tipo de letra de partituras", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
@@ -102,7 +106,6 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // --- 3. BACKUP COMPLETO ---
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Copia de seguridad (Backup)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
