@@ -1,6 +1,7 @@
 package com.tuapp.chords.ui
 
 import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
@@ -195,25 +199,33 @@ fun ChordSheetScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(measureRows) { rowIndex, rowMeasures ->
+                val rowHasTop = rowMeasures.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || !it.staffText.isNullOrBlank() }
                 val rowHasAnnotations = isEditMode || rowMeasures.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() }
+                val rowHasBottom = rowMeasures.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
                 val firstMeasure = rowMeasures.firstOrNull()
                 val gutterTimeSig = firstMeasure?.timeSignatureChange
                     ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
                 val colsInRow = maxOf(4, rowMeasures.size)
 
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    Column(
-                        modifier = Modifier.width(17.dp).fillMaxHeight(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(Modifier.height(20.dp))
-                        if (rowHasAnnotations) Spacer(Modifier.height(28.dp))
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            if (gutterTimeSig != null) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("${gutterTimeSig.first}", color = chartInk, fontFamily = activeChordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                                    Text("${gutterTimeSig.second}", color = chartInk, fontFamily = activeChordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                                }
+                    Canvas(modifier = Modifier.width(21.dp).fillMaxHeight()) {
+                        if (gutterTimeSig != null) {
+                            val topBarOffset = (if (rowHasTop) 23.dp else 10.dp) + (if (rowHasAnnotations) 28.dp else 0.dp)
+                            val bottomPad = if (rowHasBottom) 16.dp else 3.dp
+                            val barTop = topBarOffset.toPx()
+                            val barBot = size.height - bottomPad.toPx()
+                            drawIntoCanvas { canvas ->
+                                ChordRenderer.drawTimeSignature(
+                                    canvas = canvas.nativeCanvas,
+                                    beats = gutterTimeSig.first,
+                                    beatType = gutterTimeSig.second,
+                                    centerX = (size.width - 2.dp.toPx()) / 2f,
+                                    barTop = barTop,
+                                    barBot = barBot,
+                                    chordTypeface = chordTypeface,
+                                    color = chartInk.toArgb(),
+                                    maxWidth = size.width - 4.dp.toPx()
+                                )
                             }
                         }
                     }
@@ -221,16 +233,21 @@ fun ChordSheetScreen(
                     for (col in 0 until colsInRow) {
                         val measure = rowMeasures.getOrNull(col)
                         if (measure != null) {
+                            val prevM = rowMeasures.getOrNull(col - 1)
                             val nextM = rowMeasures.getOrNull(col + 1)
                             val nextHasLeftBar = nextM != null && nextM.timeSignatureChange == null && (nextM.repeatStart || nextM.doubleBarStart)
                             val slots = gridsByMeasure[measure.number] ?: defaultSlots
                             MeasureCell(
                                 measure = measure,
                                 isFirstColumn = (col == 0),
+                                isLastColumn = (col == rowMeasures.lastIndex),
+                                prevHasRepeatEnd = (prevM?.repeatEnd == true),
                                 hideTimeSigInside = (col == 0),
                                 nextHasLeftBar = nextHasLeftBar,
                                 slotCount = slots,
+                                reserveTopSpace = rowHasTop,
                                 reserveAnnSpace = rowHasAnnotations,
+                                reserveBottomSpace = rowHasBottom,
                                 transposeSemitones = transposeSemitones,
                                 targetFifths = activeFifths,
                                 annotations = annotationsByMeasure[measure.number].orEmpty(),
