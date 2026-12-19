@@ -465,4 +465,10 @@ object PdfExporter {
         var current = mutableListOf<ParsedMeasure>()
         for (m in measures) {
             if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
-            current.add(
+            current.add(m)
+            if (current.size == 4) { rows.add(current); current = mutableListOf() }
+        }
+        if (current.isNotEmpty()) rows.add(current)
+        return rows
+    }
+}
