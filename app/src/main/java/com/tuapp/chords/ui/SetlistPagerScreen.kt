@@ -12,6 +12,7 @@ import com.tuapp.chords.data.AppDatabase
 import com.tuapp.chords.data.AppSettings
 import com.tuapp.chords.data.MeasureGridEntity
 import com.tuapp.chords.data.SetlistSongDetail
+import com.tuapp.chords.data.SongEntity
 import com.tuapp.chords.parser.MusicXmlParser
 import com.tuapp.chords.parser.ParsedSong
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,9 @@ fun SetlistPagerScreen(
     initialSongIndex: Int,
     database: AppDatabase,
     settings: AppSettings,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onExportSongPdf: (SongEntity, Int, Int) -> Unit = { _, _, _ -> },
+    onExportSongXml: (SongEntity, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialSongIndex.coerceIn(0, (songsInSetlist.size - 1).coerceAtLeast(0)),
@@ -92,7 +95,9 @@ fun SetlistPagerScreen(
                         database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, measureNum, slotCount))
                         database.annotationDao().trimSlotsAbove(songEntity.id, measureNum, slotCount)
                     }
-                }
+                },
+                onExportPdf = { shift, fifths -> onExportSongPdf(songEntity, shift, fifths) },
+                onExportXml = { shift, fifths -> onExportSongXml(songEntity, shift, fifths) }
             )
         }
     }
