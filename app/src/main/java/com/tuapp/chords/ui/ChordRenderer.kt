@@ -3,6 +3,7 @@ package com.tuapp.chords.ui
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import com.tuapp.chords.parser.ChordSymbol
 
@@ -28,6 +29,198 @@ object ChordRenderer {
         val bassAccWidth: Float,
         val totalWidth: Float
     )
+
+    fun drawTopStrip(
+        canvas: Canvas,
+        rehearsalMark: String?,
+        hasSegno: Boolean,
+        hasCoda: Boolean,
+        extraText: String?,
+        startX: Float,
+        maxRight: Float,
+        stripTop: Float,
+        stripBottom: Float,
+        chordTypeface: Typeface,
+        bravuraTypeface: Typeface,
+        badgeBgColor: Int,
+        badgeTextColor: Int,
+        symbolColor: Int
+    ) {
+        val stripH = (stripBottom - stripTop).coerceAtLeast(8f)
+        val midY = (stripTop + stripBottom) / 2f
+        var cx = startX
+
+        if (!rehearsalMark.isNullOrBlank()) {
+            val badgeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = chordTypeface
+                textSize = stripH * 0.78f
+                color = badgeTextColor
+            }
+            val tb = Rect()
+            badgeP.getTextBounds(rehearsalMark, 0, rehearsalMark.length, tb)
+            val padX = stripH * 0.28f
+            val boxW = badgeP.measureText(rehearsalMark) + padX * 2f
+            val boxRect = RectF(cx, stripTop + stripH * 0.05f, cx + boxW, stripBottom - stripH * 0.05f)
+            val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = badgeBgColor; style = Paint.Style.FILL }
+            val radius = stripH * 0.18f
+            canvas.drawRoundRect(boxRect, radius, radius, bgP)
+            val textY = midY - (tb.top + tb.bottom) / 2f
+            canvas.drawText(rehearsalMark, cx + padX, textY, badgeP)
+            cx += boxW + stripH * 0.36f
+        }
+
+        if (hasSegno) {
+            cx += drawScaledBravuraSymbol(
+                canvas = canvas,
+                glyph = "\uE047",
+                x = cx,
+                midY = midY,
+                targetHeight = stripH * 0.86f,
+                bravuraTypeface = bravuraTypeface,
+                color = symbolColor
+            ) + stripH * 0.30f
+        }
+
+        if (hasCoda) {
+            cx += drawScaledBravuraSymbol(
+                canvas = canvas,
+                glyph = "\uE048",
+                x = cx,
+                midY = midY,
+                targetHeight = stripH * 0.86f,
+                bravuraTypeface = bravuraTypeface,
+                color = symbolColor
+            ) + stripH * 0.30f
+        }
+
+        if (!extraText.isNullOrBlank() && cx < maxRight - 6f) {
+            val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = chordTypeface
+                textSize = stripH * 0.68f
+                color = symbolColor
+            }
+            val avail = (maxRight - cx).coerceAtLeast(6f)
+            val w = txtP.measureText(extraText)
+            if (w > avail) txtP.textScaleX = (avail / w).coerceAtLeast(0.55f)
+            val tb = Rect()
+            txtP.getTextBounds(extraText, 0, extraText.length, tb)
+            canvas.drawText(extraText, cx, midY - (tb.top + tb.bottom) / 2f, txtP)
+        }
+    }
+
+    fun measureTimeSignatureWidth(
+        beats: Int,
+        beatType: Int,
+        barHeight: Float,
+        chordTypeface: Typeface,
+        maxWidth: Float
+    ): Float {
+        val numStr = beats.toString()
+        val denStr = beatType.toString()
+        val tsSize = (barHeight * 0.38f).coerceAtLeast(8f)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = chordTypeface
+            textSize = tsSize
+            textScaleX = 0.90f
+        }
+        val rawW = maxOf(p.measureText(numStr), p.measureText(denStr))
+        return rawW.coerceAtMost(maxWidth)
+    }
+
+    fun drawTimeSignature(
+        canvas: Canvas,
+        beats: Int,
+        beatType: Int,
+        centerX: Float,
+        barTop: Float,
+        barBot: Float,
+        chordTypeface: Typeface,
+        color: Int,
+        maxWidth: Float
+    ) {
+        val barH = (barBot - barTop).coerceAtLeast(16f)
+        val midY = (barTop + barBot) / 2f
+        val numStr = beats.toString()
+        val denStr = beatType.toString()
+        val tsSize = (barH * 0.38f).coerceAtLeast(8f)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = chordTypeface
+            textSize = tsSize
+            this.color = color
+            textAlign = Paint.Align.CENTER
+            textScaleX = 0.90f
+        }
+        val rawW = maxOf(p.measureText(numStr), p.measureText(denStr))
+        if (rawW > maxWidth && maxWidth > 4f) {
+            p.textScaleX = (0.90f * (maxWidth / rawW)).coerceAtLeast(0.55f)
+        }
+
+        val numB = Rect()
+        val denB = Rect()
+        p.getTextBounds(numStr, 0, numStr.length, numB)
+        p.getTextBounds(denStr, 0, denStr.length, denB)
+
+        val gap = (barH * 0.045f).coerceAtLeast(1.5f)
+        val numY = (midY - gap) - numB.bottom
+        val denY = (midY + gap) - denB.top
+
+        canvas.drawText(numStr, centerX, numY, p)
+        canvas.drawText(denStr, centerX, denY, p)
+    }
+
+    fun drawBottomText(
+        canvas: Canvas,
+        text: String,
+        leftLimit: Float,
+        rightAnchor: Float,
+        bandTop: Float,
+        bandBottom: Float,
+        chordTypeface: Typeface,
+        color: Int
+    ) {
+        val bandH = (bandBottom - bandTop).coerceAtLeast(8f)
+        val avail = (rightAnchor - leftLimit).coerceAtLeast(10f)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = chordTypeface
+            textSize = (bandH * 0.78f).coerceAtLeast(7.5f)
+            this.color = color
+            textAlign = Paint.Align.RIGHT
+        }
+        val w = p.measureText(text)
+        if (w > avail) {
+            p.textScaleX = (avail / w).coerceAtLeast(0.55f)
+        }
+        val b = Rect()
+        p.getTextBounds(text, 0, text.length, b)
+        val midY = (bandTop + bandBottom) / 2f
+        canvas.drawText(text, rightAnchor, midY - (b.top + b.bottom) / 2f, p)
+    }
+
+    private fun drawScaledBravuraSymbol(
+        canvas: Canvas,
+        glyph: String,
+        x: Float,
+        midY: Float,
+        targetHeight: Float,
+        bravuraTypeface: Typeface,
+        color: Int
+    ): Float {
+        val probeSize = 64f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = bravuraTypeface
+            textSize = probeSize
+            this.color = color
+        }
+        val b = Rect()
+        p.getTextBounds(glyph, 0, glyph.length, b)
+        val measuredH = b.height().toFloat().coerceAtLeast(1f)
+        p.textSize = probeSize * (targetHeight / measuredH)
+        p.getTextBounds(glyph, 0, glyph.length, b)
+        val drawX = x - b.left
+        val drawY = midY - (b.top + b.bottom) / 2f
+        canvas.drawText(glyph, drawX, drawY, p)
+        return b.width().toFloat()
+    }
 
     fun drawMeasureChords(
         canvas: Canvas,
