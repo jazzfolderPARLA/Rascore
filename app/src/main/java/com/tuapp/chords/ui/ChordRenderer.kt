@@ -2,11 +2,13 @@ package com.tuapp.chords.ui
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import com.tuapp.chords.data.MusicSymbolType
 import com.tuapp.chords.parser.ChordSymbol
+import com.tuapp.chords.parser.MusicXmlTagReaders
 
 object ChordRenderer {
 
@@ -31,6 +33,58 @@ object ChordRenderer {
         val bassAccWidth: Float,
         val totalWidth: Float
     )
+
+    fun drawTempoMark(
+        canvas: Canvas,
+        styleText: String,
+        tempo: Int?,
+        beatUnit: String,
+        beatDot: Boolean,
+        startX: Float,
+        baselineY: Float,
+        textSize: Float,
+        chordTypeface: Typeface,
+        bravuraTypeface: Typeface,
+        color: Int
+    ) {
+        val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = chordTypeface
+            this.textSize = textSize
+            this.color = color
+        }
+        var cx = startX
+        if (styleText.isNotBlank()) {
+            canvas.drawText(styleText, cx, baselineY, txtP)
+            cx += txtP.measureText(styleText)
+        }
+        if (tempo != null) {
+            if (styleText.isNotBlank()) cx += textSize * 0.7f
+            val capB = Rect()
+            txtP.getTextBounds("A", 0, 1, capB)
+            val targetH = capB.height().toFloat().coerceAtLeast(textSize * 0.7f) * 1.15f
+            val glyph = MusicXmlTagReaders.tempoSymbolSmufl(beatUnit)
+            val probeSize = 64f
+            val symP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = bravuraTypeface
+                this.textSize = probeSize
+                this.color = color
+            }
+            val sb = Rect()
+            symP.getTextBounds(glyph, 0, glyph.length, sb)
+            symP.textSize = probeSize * (targetH / sb.height().toFloat().coerceAtLeast(1f))
+            symP.getTextBounds(glyph, 0, glyph.length, sb)
+            val symY = baselineY - sb.bottom
+            canvas.drawText(glyph, cx - sb.left, symY, symP)
+            cx += sb.width().toFloat() + textSize * 0.14f
+
+            if (beatDot) {
+                val dotR = (textSize * 0.085f).coerceAtLeast(1.1f)
+                canvas.drawCircle(cx + dotR, baselineY - dotR * 1.5f, dotR, txtP)
+                cx += dotR * 2.5f
+            }
+            canvas.drawText("= $tempo", cx + textSize * 0.12f, baselineY, txtP)
+        }
+    }
 
     fun drawTopStrip(
         canvas: Canvas,
@@ -210,50 +264,13 @@ object ChordRenderer {
         color: Int
     ) {
         val cx = boxLeft + boxWidth / 2f
-        val topY = boxTop + boxHeight * 0.12f
-        val botY = boxTop + boxHeight * 0.84f
-        val targetStemH = (botY - topY).coerceAtLeast(6f)
-        val ry = (boxHeight * 0.115f).coerceAtLeast(1.5f)
-        val rx = ry * 1.42f
+        val isRest = symbol == MusicSymbolType.WHOLE_REST ||
+            symbol == MusicSymbolType.HALF_REST ||
+            symbol == MusicSymbolType.QUARTER_REST ||
+            symbol == MusicSymbolType.EIGHTH_REST ||
+            symbol == MusicSymbolType.SIXTEENTH_REST
 
-        var dotAnchorX = cx + rx * 1.4f
-        var dotAnchorY = botY - ry
-
-        if (symbol == MusicSymbolType.TWO_EIGHTH_NOTES || symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES) {
-            val isSixteenth = symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES
-            val maxSpread = (boxWidth * 0.24f).coerceAtMost(rx * 1.65f)
-            val cx1 = cx - maxSpread
-            val cx2 = cx + maxSpread
-            val cy = botY - ry
-            val stemW = (boxHeight * 0.048f).coerceIn(1f, 3f)
-            val beamW = (boxHeight * 0.095f).coerceIn(1.6f, 6f)
-
-            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
-            val stemP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = stemW; strokeCap = Paint.Cap.BUTT }
-            val beamP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = beamW; strokeCap = Paint.Cap.BUTT }
-
-            canvas.save()
-            canvas.rotate(-18f, cx1, cy)
-            canvas.drawOval(cx1 - rx, cy - ry, cx1 + rx, cy + ry, fillP)
-            canvas.restore()
-
-            canvas.save()
-            canvas.rotate(-18f, cx2, cy)
-            canvas.drawOval(cx2 - rx, cy - ry, cx2 + rx, cy + ry, fillP)
-            canvas.restore()
-
-            val stemX1 = cx1 + rx * 0.85f
-            val stemX2 = cx2 + rx * 0.85f
-            canvas.drawLine(stemX1, cy, stemX1, topY, stemP)
-            canvas.drawLine(stemX2, cy, stemX2, topY, stemP)
-            canvas.drawLine(stemX1 - stemW / 2f, topY + beamW / 2f, stemX2 + stemW / 2f, topY + beamW / 2f, beamP)
-            if (isSixteenth) {
-                val beam2Y = topY + beamW * 1.85f
-                canvas.drawLine(stemX1 - stemW / 2f, beam2Y, stemX2 + stemW / 2f, beam2Y, beamP)
-            }
-            dotAnchorX = cx2 + rx + boxHeight * 0.09f
-            dotAnchorY = cy
-        } else {
+        if (isRest) {
             val glyph = symbol.smuflChar
             val probeSize = 64f
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -264,42 +281,125 @@ object ChordRenderer {
             val b = Rect()
             p.getTextBounds(glyph, 0, glyph.length, b)
             val measuredH = b.height().toFloat().coerceAtLeast(1f)
-
             val desiredH = when (symbol) {
-                MusicSymbolType.WHOLE_NOTE -> boxHeight * 0.28f
-                MusicSymbolType.WHOLE_REST, MusicSymbolType.HALF_REST -> boxHeight * 0.30f
-                MusicSymbolType.QUARTER_REST, MusicSymbolType.EIGHTH_REST, MusicSymbolType.SIXTEENTH_REST -> boxHeight * 0.62f
-                else -> targetStemH
+                MusicSymbolType.WHOLE_REST, MusicSymbolType.HALF_REST -> boxHeight * 0.28f
+                else -> boxHeight * 0.60f
             }
             p.textSize = probeSize * (desiredH / measuredH)
             p.getTextBounds(glyph, 0, glyph.length, b)
-            val maxGlyphW = boxWidth * 0.82f
-            if (b.width() > maxGlyphW && b.width() > 1) {
-                p.textSize *= (maxGlyphW / b.width())
+            val maxW = boxWidth * 0.78f
+            if (b.width() > maxW && b.width() > 1) {
+                p.textSize *= (maxW / b.width())
                 p.getTextBounds(glyph, 0, glyph.length, b)
             }
+            val restMidY = boxTop + boxHeight * 0.50f
+            canvas.drawText(glyph, cx - (b.left + b.right) / 2f, restMidY - (b.top + b.bottom) / 2f, p)
 
-            val drawX = cx - (b.left + b.right) / 2f
-            val drawY = when (symbol) {
-                MusicSymbolType.HALF_NOTE, MusicSymbolType.QUARTER_NOTE,
-                MusicSymbolType.EIGHTH_NOTE, MusicSymbolType.SIXTEENTH_NOTE -> botY - b.bottom
-                MusicSymbolType.WHOLE_NOTE -> (botY - ry) - (b.top + b.bottom) / 2f
-                else -> (boxTop + boxHeight * 0.50f) - (b.top + b.bottom) / 2f
+            if (hasDot) {
+                val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
+                val dotR = (boxHeight * 0.06f).coerceIn(1.2f, 2.8f)
+                val dotX = (cx + b.width() / 2f + boxHeight * 0.09f).coerceAtMost(boxLeft + boxWidth - dotR - 1f)
+                canvas.drawCircle(dotX, restMidY, dotR, dotP)
             }
-            canvas.drawText(glyph, drawX, drawY, p)
+            return
+        }
 
-            dotAnchorX = cx + b.width() / 2f + boxHeight * 0.09f
-            dotAnchorY = when (symbol) {
-                MusicSymbolType.HALF_NOTE, MusicSymbolType.QUARTER_NOTE,
-                MusicSymbolType.EIGHTH_NOTE, MusicSymbolType.SIXTEENTH_NOTE -> botY - ry
-                else -> boxTop + boxHeight * 0.50f
+        val slashTopY = boxTop + boxHeight * 0.14f
+        val slashBotY = boxTop + boxHeight * 0.48f
+        val stemBotY = boxTop + boxHeight * 0.88f
+        val slashH = (slashBotY - slashTopY).coerceAtLeast(4f)
+        val isTwo = symbol == MusicSymbolType.TWO_EIGHTH_NOTES || symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES
+        val slashDX = if (isTwo) {
+            (slashH * 0.68f).coerceAtMost(boxWidth * 0.26f)
+        } else {
+            (slashH * 0.72f).coerceAtMost(boxWidth * 0.42f)
+        }
+        val slashThick = (slashH * 0.34f).coerceIn(1.6f, 4.2f)
+        val stemW = (boxHeight * 0.045f).coerceIn(1.0f, 2.2f)
+        val beamW = (boxHeight * 0.095f).coerceIn(1.8f, 4.4f)
+
+        val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
+        val outlineP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = (stemW * 1.15f).coerceAtLeast(1.1f)
+        }
+        val stemP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            strokeWidth = stemW
+            strokeCap = Paint.Cap.BUTT
+        }
+        val beamP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            strokeWidth = beamW
+            strokeCap = Paint.Cap.BUTT
+        }
+
+        fun drawSlash(centerX: Float, top: Float, bot: Float, filled: Boolean) {
+            val leftX = centerX - slashDX * 0.5f
+            val rightX = centerX + slashDX * 0.5f
+            val path = Path().apply {
+                moveTo(leftX, bot)
+                lineTo(leftX + slashThick, bot)
+                lineTo(rightX + slashThick, top)
+                lineTo(rightX, top)
+                close()
             }
+            canvas.drawPath(path, if (filled) fillP else outlineP)
+        }
+
+        var dotAnchorX: Float
+        var dotAnchorY = (slashTopY + slashBotY) * 0.5f
+
+        if (isTwo) {
+            val halfSpan = ((boxWidth - slashDX - slashThick) * 0.34f).coerceIn(slashDX * 0.55f, slashDX * 0.95f)
+            val cx1 = cx - halfSpan
+            val cx2 = cx + halfSpan
+            drawSlash(cx1, slashTopY, slashBotY, filled = true)
+            drawSlash(cx2, slashTopY, slashBotY, filled = true)
+
+            val stemX1 = cx1 - slashDX * 0.5f + stemW * 0.5f
+            val stemX2 = cx2 - slashDX * 0.5f + stemW * 0.5f
+            canvas.drawLine(stemX1, slashBotY, stemX1, stemBotY, stemP)
+            canvas.drawLine(stemX2, slashBotY, stemX2, stemBotY, stemP)
+            canvas.drawLine(stemX1 - stemW * 0.5f, stemBotY - beamW * 0.5f, stemX2 + stemW * 0.5f, stemBotY - beamW * 0.5f, beamP)
+            if (symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES) {
+                val b2Y = stemBotY - beamW * 1.9f
+                canvas.drawLine(stemX1 - stemW * 0.5f, b2Y, stemX2 + stemW * 0.5f, b2Y, beamP)
+            }
+            dotAnchorX = cx2 + slashDX * 0.5f + slashThick + boxHeight * 0.08f
+        } else if (symbol == MusicSymbolType.WHOLE_NOTE) {
+            val wTop = boxTop + boxHeight * 0.30f
+            val wBot = boxTop + boxHeight * 0.68f
+            drawSlash(cx, wTop, wBot, filled = false)
+            dotAnchorX = cx + slashDX * 0.5f + slashThick + boxHeight * 0.08f
+            dotAnchorY = (wTop + wBot) * 0.5f
+        } else {
+            val isFilled = symbol != MusicSymbolType.HALF_NOTE
+            drawSlash(cx, slashTopY, slashBotY, filled = isFilled)
+            val stemX = cx - slashDX * 0.5f + stemW * 0.5f
+            canvas.drawLine(stemX, slashBotY, stemX, stemBotY, stemP)
+
+            if (symbol == MusicSymbolType.EIGHTH_NOTE || symbol == MusicSymbolType.SIXTEENTH_NOTE) {
+                val flagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color
+                    strokeWidth = (beamW * 0.85f).coerceAtLeast(1.4f)
+                    strokeCap = Paint.Cap.ROUND
+                }
+                val flagDX = slashDX * 0.78f
+                val flagDY = slashH * 0.55f
+                canvas.drawLine(stemX, stemBotY, stemX + flagDX, stemBotY - flagDY, flagP)
+                if (symbol == MusicSymbolType.SIXTEENTH_NOTE) {
+                    val shiftUp = beamW * 1.75f
+                    canvas.drawLine(stemX, stemBotY - shiftUp, stemX + flagDX, stemBotY - shiftUp - flagDY, flagP)
+                }
+            }
+            dotAnchorX = cx + slashDX * 0.5f + slashThick + boxHeight * 0.08f
         }
 
         if (hasDot) {
-            val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
-            val dotR = (boxHeight * 0.065f).coerceIn(1.2f, 3.2f)
-            canvas.drawCircle(dotAnchorX.coerceAtMost(boxLeft + boxWidth - dotR - 1f), dotAnchorY, dotR, dotP)
+            val dotR = (boxHeight * 0.06f).coerceIn(1.2f, 2.8f)
+            canvas.drawCircle(dotAnchorX.coerceAtMost(boxLeft + boxWidth - dotR - 1f), dotAnchorY, dotR, fillP)
         }
     }
 
