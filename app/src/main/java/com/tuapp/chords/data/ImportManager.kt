@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.tuapp.chords.parser.IRealHtmlParser
 import com.tuapp.chords.parser.MusicXmlParser
+import com.tuapp.chords.parser.ParsedSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -59,16 +61,27 @@ class ImportManager(
             for (uri in uris) {
                 val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
                 try {
-                    if (name.endsWith(".zip", ignoreCase = true)) {
-                        val zipResult = importZipArchive(uri, name.substringBeforeLast("."), createSetlistFromZip)
-                        totalSongs += zipResult.songsImported
-                        totalSetlists += zipResult.setlistsImported
-                        errors.addAll(zipResult.errors)
-                    } else if (isMusicXmlFile(name)) {
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                            ?: throw IllegalStateException("No se pudo abrir $name")
-                        saveSingleSong(bytes, name)
-                        totalSongs++
+                    when {
+                        name.endsWith(".zip", ignoreCase = true) -> {
+                            val zipResult = importZipArchive(uri, name.substringBeforeLast("."), createSetlistFromZip)
+                            totalSongs += zipResult.songsImported
+                            totalSetlists += zipResult.setlistsImported
+                            errors.addAll(zipResult.errors)
+                        }
+                        isIRealHtmlFile(name) -> {
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: throw IllegalStateException("No se pudo abrir $name")
+                            val htmlResult = importIRealHtmlBytes(bytes, name, createSetlistForPlaylist = true)
+                            totalSongs += htmlResult.songsImported
+                            totalSetlists += htmlResult.setlistsImported
+                            errors.addAll(htmlResult.errors)
+                        }
+                        isMusicXmlFile(name) -> {
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: throw IllegalStateException("No se pudo abrir $name")
+                            saveSingleSong(bytes, name)
+                            totalSongs++
+                        }
                     }
                 } catch (e: Exception) {
                     errors.add("$name: ${e.localizedMessage ?: "Error desconocido"}")
@@ -88,6 +101,7 @@ class ImportManager(
         collectMusicFilesRecursively(rootDoc, musicFiles)
 
         var totalSongs = 0
+        var setlistsCreated = 0
         val errors = mutableListOf<String>()
         val importedSongIds = mutableListOf<Long>()
 
@@ -95,15 +109,23 @@ class ImportManager(
             val fileName = doc.name ?: continue
             try {
                 val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() } ?: continue
-                val songId = saveSingleSong(bytes, fileName)
-                importedSongIds.add(songId)
-                totalSongs++
+                if (isIRealHtmlFile(fileName)) {
+                    val bundle = IRealHtmlParser.parseHtmlBytes(bytes, fileName)
+                    bundle.songs.forEach { (parsed, plainXml) ->
+                        val id = saveParsedSong(parsed, plainXml)
+                        importedSongIds.add(id)
+                        totalSongs++
+                    }
+                } else {
+                    val songId = saveSingleSong(bytes, fileName)
+                    importedSongIds.add(songId)
+                    totalSongs++
+                }
             } catch (e: Exception) {
                 errors.add("$fileName: ${e.localizedMessage}")
             }
         }
 
-        var setlistsCreated = 0
         if (createSetlistWithFolderName && importedSongIds.isNotEmpty()) {
             val folderName = rootDoc.name ?: "Colección importada"
             createSetlistWithSongs(folderName, importedSongIds)
@@ -111,6 +133,25 @@ class ImportManager(
         }
 
         ImportResult(totalSongs, setlistsCreated, errors)
+    }
+
+    private suspend fun importIRealHtmlBytes(
+        bytes: ByteArray,
+        fileName: String,
+        createSetlistForPlaylist: Boolean
+    ): ImportResult {
+        val bundle = IRealHtmlParser.parseHtmlBytes(bytes, fileName)
+        if (bundle.songs.isEmpty()) {
+            return ImportResult(errors = listOf("$fileName: no se encontraron canciones de iReal"))
+        }
+        val ids = bundle.songs.map { (parsed, plainXml) -> saveParsedSong(parsed, plainXml) }
+        var setlists = 0
+        if (createSetlistForPlaylist && ids.size > 1) {
+            val setlistName = bundle.playlistName?.ifBlank { null } ?: fileName.substringBeforeLast(".")
+            createSetlistWithSongs(setlistName, ids)
+            setlists = 1
+        }
+        return ImportResult(songsImported = ids.size, setlistsImported = setlists)
     }
 
     private suspend fun importZipArchive(
@@ -142,13 +183,22 @@ class ImportManager(
                 val manifest = json.decodeFromString<SetlistBundleManifest>(manifestFile.readText())
                 importManifestSetlist(tempDir, manifest)
             } else {
-                val files = tempDir.walkTopDown().filter { it.isFile && isMusicXmlFile(it.name) }.toList()
+                val files = tempDir.walkTopDown().filter {
+                    it.isFile && (isMusicXmlFile(it.name) || isIRealHtmlFile(it.name))
+                }.toList()
                 val importedIds = mutableListOf<Long>()
                 val errors = mutableListOf<String>()
 
                 for (file in files) {
                     try {
-                        importedIds.add(saveSingleSong(file.readBytes(), file.name))
+                        if (isIRealHtmlFile(file.name)) {
+                            val bundle = IRealHtmlParser.parseHtmlBytes(file.readBytes(), file.name)
+                            bundle.songs.forEach { (parsed, plainXml) ->
+                                importedIds.add(saveParsedSong(parsed, plainXml))
+                            }
+                        } else {
+                            importedIds.add(saveSingleSong(file.readBytes(), file.name))
+                        }
                     } catch (e: Exception) {
                         errors.add("${file.name}: ${e.localizedMessage}")
                     }
@@ -224,6 +274,10 @@ class ImportManager(
 
     private suspend fun saveSingleSong(rawBytes: ByteArray, fileName: String): Long {
         val (parsed, plainXml) = MusicXmlParser.parseFromBytes(rawBytes, fileName)
+        return saveParsedSong(parsed, plainXml)
+    }
+
+    private suspend fun saveParsedSong(parsed: ParsedSong, plainXml: String): Long {
         val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
         val localFile = File(songsDir, "${UUID.randomUUID()}.musicxml")
         localFile.writeText(plainXml)
@@ -256,7 +310,7 @@ class ImportManager(
         dir.listFiles().forEach { file ->
             if (file.isDirectory) {
                 collectMusicFilesRecursively(file, out)
-            } else if (file.isFile && isMusicXmlFile(file.name ?: "")) {
+            } else if (file.isFile && (isMusicXmlFile(file.name ?: "") || isIRealHtmlFile(file.name ?: ""))) {
                 out.add(file)
             }
         }
@@ -265,6 +319,11 @@ class ImportManager(
     private fun isMusicXmlFile(name: String): Boolean {
         val lower = name.lowercase()
         return lower.endsWith(".xml") || lower.endsWith(".musicxml") || lower.endsWith(".mxl")
+    }
+
+    private fun isIRealHtmlFile(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".html") || lower.endsWith(".htm")
     }
 
     private fun getDisplayName(uri: Uri): String? {
