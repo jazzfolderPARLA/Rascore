@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.tuapp.chords.data.MeasureAnnotationEntity
 import com.tuapp.chords.parser.ChordTransposer
+import com.tuapp.chords.parser.EndingSpanRole
 import com.tuapp.chords.parser.MeasureRepeatMode
 import com.tuapp.chords.parser.ParsedMeasure
 
@@ -35,10 +37,13 @@ import com.tuapp.chords.parser.ParsedMeasure
 fun MeasureCell(
     measure: ParsedMeasure,
     isFirstColumn: Boolean,
+    isLastColumn: Boolean,
+    prevHasRepeatEnd: Boolean,
     hideTimeSigInside: Boolean,
     nextHasLeftBar: Boolean,
     slotCount: Int,
     reserveAnnSpace: Boolean,
+    reserveBottomSpace: Boolean,
     transposeSemitones: Int,
     targetFifths: Int,
     annotations: List<MeasureAnnotationEntity>,
@@ -60,63 +65,87 @@ fun MeasureCell(
     val isTwoDigitTs = (shownTimeSig?.first ?: 0) >= 10 || (shownTimeSig?.second ?: 0) >= 10
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
-    Box(modifier = cellModifier.defaultMinSize(minHeight = if (reserveAnnSpace) 114.dp else 86.dp)) {
+    val baseH = if (reserveAnnSpace) 114.dp else 86.dp
+    val minH = if (reserveBottomSpace) baseH + 14.dp else baseH
+
+    Box(modifier = cellModifier.defaultMinSize(minHeight = minH)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val topY = if (reserveAnnSpace) 48.dp.toPx() else 20.dp.toPx()
-            val bottomY = size.height - 3.dp.toPx()
+            val bottomPadPx = if (reserveBottomSpace) 16.dp.toPx() else 3.dp.toPx()
+            val bottomY = size.height - bottomPadPx
+            val barH = bottomY - topY
             val midY = (topY + bottomY) / 2f
             val barColor = chartInk.copy(alpha = 0.94f)
             val thickW = 3.5.dp.toPx()
-            val thinW = 1.4.dp.toPx()
-            val dotR = 2.7.dp.toPx()
-            val dotDY = 6.5.dp.toPx()
-            val serif = 3.5.dp.toPx()
+            val thinW = 1.35.dp.toPx()
+            val thinGap = 2.6.dp.toPx()
+            val wingLen = 3.dp.toPx()
+            val dotR = 2.9.dp.toPx()
+            val dotY1 = topY + barH * 0.38f
+            val dotY2 = topY + barH * 0.62f
 
             val repeatStartX = when {
                 shownTimeSig != null && isTwoDigitTs -> 22.dp.toPx()
                 shownTimeSig != null -> 17.dp.toPx()
-                else -> 2.dp.toPx()
+                prevHasRepeatEnd -> 3.dp.toPx()
+                else -> 1.dp.toPx()
             }
             when {
                 measure.repeatStart -> {
-                    drawLine(barColor, Offset(repeatStartX, topY), Offset(repeatStartX, bottomY), strokeWidth = thickW)
-                    drawLine(barColor, Offset(repeatStartX, topY), Offset(repeatStartX + serif, topY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(repeatStartX, bottomY), Offset(repeatStartX + serif, bottomY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(repeatStartX + 5.dp.toPx(), topY), Offset(repeatStartX + 5.dp.toPx(), bottomY), strokeWidth = thinW)
-                    drawCircle(barColor, radius = dotR, center = Offset(repeatStartX + 11.dp.toPx(), midY - dotDY))
-                    drawCircle(barColor, radius = dotR, center = Offset(repeatStartX + 11.dp.toPx(), midY + dotDY))
+                    drawRect(barColor, topLeft = Offset(repeatStartX, topY), size = Size(thickW, barH))
+                    drawRect(barColor, topLeft = Offset(repeatStartX, topY), size = Size(thickW + wingLen, thinW))
+                    drawRect(barColor, topLeft = Offset(repeatStartX, bottomY - thinW), size = Size(thickW + wingLen, thinW))
+                    val thinX = repeatStartX + thickW + thinGap
+                    drawLine(barColor, Offset(thinX, topY), Offset(thinX, bottomY), strokeWidth = thinW)
+                    drawCircle(barColor, radius = dotR, center = Offset(thinX + 6.dp.toPx(), dotY1))
+                    drawCircle(barColor, radius = dotR, center = Offset(thinX + 6.dp.toPx(), dotY2))
                 }
                 measure.doubleBarStart -> {
                     drawLine(barColor, Offset(repeatStartX, topY), Offset(repeatStartX, bottomY), strokeWidth = thinW)
                     drawLine(barColor, Offset(repeatStartX + 4.dp.toPx(), topY), Offset(repeatStartX + 4.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
-                isFirstColumn -> drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), bottomY), strokeWidth = thinW)
+                isFirstColumn -> drawLine(barColor, Offset(1.dp.toPx(), topY), Offset(1.dp.toPx(), bottomY), strokeWidth = thinW)
             }
 
-            val rx = size.width - 2.dp.toPx()
+            val rightEdge = if (isLastColumn) size.width - 1.5.dp.toPx() else size.width
+            val repeatEndOuterX = size.width - (if (isLastColumn) 1.5.dp.toPx() else 2.5.dp.toPx())
             when {
                 measure.repeatEnd -> {
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thickW)
-                    drawLine(barColor, Offset(rx, topY), Offset(rx - serif, topY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(rx, bottomY), Offset(rx - serif, bottomY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(rx - 5.dp.toPx(), topY), Offset(rx - 5.dp.toPx(), bottomY), strokeWidth = thinW)
-                    drawCircle(barColor, radius = dotR, center = Offset(rx - 11.dp.toPx(), midY - dotDY))
-                    drawCircle(barColor, radius = dotR, center = Offset(rx - 11.dp.toPx(), midY + dotDY))
+                    drawRect(barColor, topLeft = Offset(repeatEndOuterX - thickW, topY), size = Size(thickW, barH))
+                    drawRect(barColor, topLeft = Offset(repeatEndOuterX - thickW - wingLen, topY), size = Size(thickW + wingLen, thinW))
+                    drawRect(barColor, topLeft = Offset(repeatEndOuterX - thickW - wingLen, bottomY - thinW), size = Size(thickW + wingLen, thinW))
+                    val thinX = repeatEndOuterX - thickW - thinGap
+                    drawLine(barColor, Offset(thinX, topY), Offset(thinX, bottomY), strokeWidth = thinW)
+                    drawCircle(barColor, radius = dotR, center = Offset(thinX - 6.dp.toPx(), dotY1))
+                    drawCircle(barColor, radius = dotR, center = Offset(thinX - 6.dp.toPx(), dotY2))
                 }
                 measure.finalBarEnd -> {
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thickW)
-                    drawLine(barColor, Offset(rx - 4.5.dp.toPx(), topY), Offset(rx - 4.5.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawRect(barColor, topLeft = Offset(rightEdge - thickW, topY), size = Size(thickW, barH))
+                    drawLine(barColor, Offset(rightEdge - thickW - 3.dp.toPx(), topY), Offset(rightEdge - thickW - 3.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
                 measure.doubleBarEnd -> {
-                    drawLine(barColor, Offset(rx - 4.dp.toPx(), topY), Offset(rx - 4.dp.toPx(), bottomY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(rightEdge - 4.dp.toPx(), topY), Offset(rightEdge - 4.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
                 }
-                !nextHasLeftBar -> drawLine(barColor, Offset(rx, topY), Offset(rx, bottomY), strokeWidth = thinW)
+                !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
             }
 
-            if (measure.endingNumber != null) {
-                drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(1.5.dp.toPx(), topY + 8.dp.toPx()), strokeWidth = thinW)
-                drawLine(barColor, Offset(1.5.dp.toPx(), topY), Offset(size.width * 0.78f, topY), strokeWidth = thinW)
+            if (measure.endingRole != EndingSpanRole.NONE && !measure.endingNumber.isNullOrBlank()) {
+                val bStartX = when {
+                    measure.endingRole == EndingSpanRole.MIDDLE || measure.endingRole == EndingSpanRole.STOP -> 0f
+                    prevHasRepeatEnd -> 4.dp.toPx()
+                    isFirstColumn -> 1.dp.toPx()
+                    else -> 2.dp.toPx()
+                }
+                val bEndX = when {
+                    measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.MIDDLE -> size.width
+                    measure.repeatEnd -> repeatEndOuterX
+                    else -> size.width - 2.dp.toPx()
+                }
+                drawLine(barColor, Offset(bStartX, topY), Offset(bEndX, topY), strokeWidth = thinW)
+                if (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) {
+                    drawLine(barColor, Offset(bStartX, topY), Offset(bStartX, topY + 9.dp.toPx()), strokeWidth = thinW)
+                }
             }
 
             val slashW = 2.7.dp.toPx()
@@ -130,10 +159,17 @@ fun MeasureCell(
                 }
                 MeasureRepeatMode.TWO_BAR_SECOND -> {
                     val cx = if (isFirstColumn) size.width * 0.5f else 0f
-                    drawLine(barColor, Offset(cx - 9.dp.toPx(), midY + 10.dp.toPx()), Offset(cx + 1.dp.toPx(), midY - 10.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
-                    drawLine(barColor, Offset(cx - 1.dp.toPx(), midY + 10.dp.toPx()), Offset(cx + 9.dp.toPx(), midY - 10.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 9.5.dp.toPx(), midY - 4.dp.toPx()))
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 9.5.dp.toPx(), midY + 4.dp.toPx()))
+                    if (!isFirstColumn) {
+                        drawRect(
+                            color = chartBg,
+                            topLeft = Offset(cx - 8.dp.toPx(), midY - 11.5.dp.toPx()),
+                            size = Size(16.dp.toPx(), 23.dp.toPx())
+                        )
+                    }
+                    drawLine(barColor, Offset(cx - 8.5.dp.toPx(), midY + 9.5.dp.toPx()), Offset(cx + 1.2.dp.toPx(), midY - 9.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
+                    drawLine(barColor, Offset(cx - 1.2.dp.toPx(), midY + 9.5.dp.toPx()), Offset(cx + 8.5.dp.toPx(), midY - 9.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 9.2.dp.toPx(), midY - 4.dp.toPx()))
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 9.2.dp.toPx(), midY + 4.dp.toPx()))
                 }
                 MeasureRepeatMode.TWO_BAR_FIRST -> {}
                 MeasureRepeatMode.NONE -> {
@@ -141,14 +177,15 @@ fun MeasureCell(
                         if (isTwoDigitTs) 22.dp.toPx() else 17.dp.toPx()
                     } else 0f
                     val barLeftReserve = when {
-                        measure.repeatStart -> repeatStartX + 15.dp.toPx()
+                        measure.repeatStart -> repeatStartX + 16.dp.toPx()
                         measure.doubleBarStart -> repeatStartX + 7.dp.toPx()
+                        prevHasRepeatEnd -> 7.dp.toPx()
                         isFirstColumn -> 5.dp.toPx()
                         else -> 4.dp.toPx()
                     }
                     val innerLeft = maxOf(barLeftReserve, tsReserve) + 2.dp.toPx()
                     val rightReserve = when {
-                        measure.repeatEnd -> 17.dp.toPx()
+                        measure.repeatEnd -> 19.dp.toPx()
                         measure.finalBarEnd -> 10.dp.toPx()
                         measure.doubleBarEnd -> 9.dp.toPx()
                         else -> 5.dp.toPx()
@@ -172,7 +209,7 @@ fun MeasureCell(
                                 innerLeft = innerLeft,
                                 innerRight = innerRight,
                                 midY = midY,
-                                barHeight = bottomY - topY,
+                                barHeight = barH,
                                 chordTypeface = chordTypeface,
                                 bravuraTypeface = bravuraTypeface,
                                 color = chartInk.toArgb()
@@ -181,17 +218,32 @@ fun MeasureCell(
                     }
                 }
             }
+
+            if (!measure.repeatCountText.isNullOrBlank()) {
+                drawIntoCanvas { canvas ->
+                    val repPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = chordTypeface
+                        textSize = 11.5.sp.toPx()
+                        color = chartInk.toArgb()
+                        textAlign = Paint.Align.RIGHT
+                    }
+                    val labelX = if (measure.repeatEnd) repeatEndOuterX else rightEdge - 2.dp.toPx()
+                    canvas.nativeCanvas.drawText(measure.repeatCountText, labelX, bottomY + 12.dp.toPx(), repPaint)
+                }
+            }
         }
 
         val leftPad = when {
             shownTimeSig != null -> 3.dp
             measure.repeatStart -> 20.dp
             measure.doubleBarStart -> 10.dp
+            prevHasRepeatEnd -> 6.dp
             else -> 5.dp
         }
-        val rightPad = if (measure.repeatEnd) 16.dp else 5.dp
+        val rightPad = if (measure.repeatEnd) 18.dp else 5.dp
+        val bottomPad = if (reserveBottomSpace) 16.dp else 3.dp
 
-        Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = 3.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPad)) {
             Row(modifier = Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (measure.rehearsalMark != null) {
                     Box(modifier = Modifier.background(chartInk, RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
@@ -203,7 +255,6 @@ fun MeasureCell(
                     if (measure.hasSegno) append("𝄋 ")
                     if (measure.hasCoda) append("⊕ ")
                     if (!measure.bottomText.isNullOrBlank()) append("${measure.bottomText} ")
-                    if (!measure.repeatCountText.isNullOrBlank()) append("${measure.repeatCountText} ")
                     if (!measure.staffText.isNullOrBlank()) append(measure.staffText)
                 }.trim()
                 if (legacyTop.isNotEmpty()) {
@@ -255,8 +306,18 @@ fun MeasureCell(
             }
 
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if (measure.endingNumber != null) {
-                    Text("${measure.endingNumber}.", color = chartInk, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp))
+                if ((measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) &&
+                    !measure.endingNumber.isNullOrBlank()
+                ) {
+                    Text(
+                        "${measure.endingNumber}.",
+                        color = chartInk,
+                        fontFamily = chordFont,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 12.sp,
+                        modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp)
+                    )
                 }
                 if (shownTimeSig != null) {
                     Column(
