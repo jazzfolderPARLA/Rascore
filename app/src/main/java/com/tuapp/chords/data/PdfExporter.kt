@@ -99,11 +99,11 @@ object PdfExporter {
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
 
-            val topStripH = if (hasTopMarks) 18f else 0f
+            val topStripH = if (hasTopMarks) 20f else 0f
             val annH = if (hasAnyAnn) 25f else 0f
-            val topReserve = (if (hasTopMarks) 21f else 9f) + annH
+            val topReserve = (if (hasTopMarks) 23f else 9f) + annH
             val barH = 44f
-            val bottomReserve = if (hasBottomSpace) 17f else 3f
+            val bottomReserve = if (hasBottomSpace) 19f else 3f
             val rowH = topReserve + barH + bottomReserve
 
             if (y + rowH > PAGE_H - MARGIN_BOT) {
@@ -213,7 +213,7 @@ object PdfExporter {
         val barTop = y + topReserve
         val barBot = barTop + barH
         val midY = (barTop + barBot) / 2f
-        val blue = Color.rgb(21, 101, 192)
+        val crimson = Color.rgb(198, 40, 40)
         val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 1.2f; strokeCap = Paint.Cap.BUTT }
         val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.FILL }
         val maskP = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
@@ -288,7 +288,7 @@ object PdfExporter {
                 bravuraTypeface = bravuraTf,
                 badgeBgColor = Color.BLACK,
                 badgeTextColor = Color.WHITE,
-                symbolColor = blue
+                symbolColor = crimson
             )
         }
 
@@ -297,7 +297,7 @@ object PdfExporter {
         if (anns.isNotEmpty()) {
             val annBoxTop = y + topStripH + 2f
             val annBoxH = (barTop - 3f - annBoxTop).coerceAtLeast(10f)
-            val tieP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blue; style = Paint.Style.STROKE; strokeWidth = 1.2f }
+            val tieP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = crimson; style = Paint.Style.STROKE; strokeWidth = 1.2f }
             val innerL = x + 6f
             val slotW = (w - 12f) / slotCount.coerceAtLeast(1)
             anns.forEach { ann ->
@@ -311,7 +311,7 @@ object PdfExporter {
                     boxWidth = slotW,
                     boxHeight = annBoxH,
                     bravuraTypeface = bravuraTf,
-                    color = blue
+                    color = crimson
                 )
                 if (ann.hasTieToNext) {
                     val cx = slotLeft + slotW / 2f
@@ -406,7 +406,7 @@ object PdfExporter {
 
         if (bottomLabel != null) {
             val anchorX = if (m.repeatEnd) repeatEndOuterX else rightEdge - 2f
-            val textColor = if (!m.bottomText.isNullOrBlank()) blue else Color.BLACK
+            val textColor = if (!m.bottomText.isNullOrBlank()) crimson else Color.BLACK
             ChordRenderer.drawBottomText(
                 canvas = canvas,
                 text = bottomLabel,
