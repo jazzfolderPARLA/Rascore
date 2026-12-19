@@ -86,7 +86,7 @@ object PdfExporter {
         var pageNum = startPageNum
         var page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
         var canvas = page.canvas
-        var y = drawHeader(canvas, song, chordTf)
+        var y = drawHeader(canvas, song, chordTf, bravuraTf)
 
         val rows = buildRows(song.measures)
         val annByMeasure = annotations.groupBy { it.measureNumber }
@@ -165,16 +165,26 @@ object PdfExporter {
         return pageNum
     }
 
-    private fun drawHeader(canvas: Canvas, song: ParsedSong, tf: Typeface): Float {
+    private fun drawHeader(canvas: Canvas, song: ParsedSong, tf: Typeface, bravuraTf: Typeface): Float {
         val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 20f; color = Color.BLACK; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
         val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 11.5f; color = Color.DKGRAY }
         canvas.drawText(song.title, PAGE_W / 2f, MARGIN_TOP + 14f, titleP)
-        val leftMeta = buildString {
-            if (song.style.isNotBlank()) append(song.style)
-            if (song.tempo != null) { if (isNotEmpty()) append("  •  "); append("${song.tempo} bpm") }
-        }
         val metaY = MARGIN_TOP + 30f
-        if (leftMeta.isNotBlank()) canvas.drawText(leftMeta, MARGIN_X, metaY, metaP)
+        if (song.style.isNotBlank() || song.tempo != null) {
+            ChordRenderer.drawTempoMark(
+                canvas = canvas,
+                styleText = song.style,
+                tempo = song.tempo,
+                beatUnit = song.tempoBeatUnit,
+                beatDot = song.tempoBeatDot,
+                startX = MARGIN_X,
+                baselineY = metaY,
+                textSize = 11.5f,
+                chordTypeface = tf,
+                bravuraTypeface = bravuraTf,
+                color = Color.DKGRAY
+            )
+        }
         if (song.composer.isNotBlank()) { metaP.textAlign = Paint.Align.RIGHT; canvas.drawText(song.composer, PAGE_W - MARGIN_X, metaY, metaP) }
         return metaY + 12f
     }
