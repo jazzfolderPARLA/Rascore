@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,12 +61,18 @@ fun SetlistDetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
                     }
                 },
-                title = { Text(setlist?.name ?: "Setlist", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(setlist?.name ?: "Setlist", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
                 actions = {
                     if (setlist != null && sortedItems.isNotEmpty()) {
                         IconButton(onClick = { showExportSetlistSheet = true }) {
@@ -79,6 +86,10 @@ fun SetlistDetailScreen(
                                 val nextMode = if (isAlpha) SetlistSortMode.CUSTOM else SetlistSortMode.ALPHABETICAL
                                 scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = nextMode)) }
                             },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.22f),
+                                contentColor = Color.White
+                            ),
                             contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
@@ -93,6 +104,8 @@ fun SetlistDetailScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showAddSongsDialog = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = Color.White,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Añadir temas") }
             )
