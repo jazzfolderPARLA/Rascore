@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import com.tuapp.chords.data.MusicSymbolType
 import com.tuapp.chords.parser.ChordSymbol
 
 object ChordRenderer {
@@ -24,6 +25,7 @@ object ChordRenderer {
         val rootAccWidth: Float,
         val qualityTokens: List<QualityToken>,
         val qualityWidth: Float,
+        val endsWithDim: Boolean,
         val bassLeadGap: Float,
         val bassPrefixWidth: Float,
         val bassAccWidth: Float,
@@ -53,14 +55,14 @@ object ChordRenderer {
         if (!rehearsalMark.isNullOrBlank()) {
             val badgeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = chordTypeface
-                textSize = stripH * 0.78f
+                textSize = stripH * 0.80f
                 color = badgeTextColor
             }
             val tb = Rect()
             badgeP.getTextBounds(rehearsalMark, 0, rehearsalMark.length, tb)
             val padX = stripH * 0.28f
             val boxW = badgeP.measureText(rehearsalMark) + padX * 2f
-            val boxRect = RectF(cx, stripTop + stripH * 0.05f, cx + boxW, stripBottom - stripH * 0.05f)
+            val boxRect = RectF(cx, stripTop + stripH * 0.04f, cx + boxW, stripBottom - stripH * 0.04f)
             val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = badgeBgColor; style = Paint.Style.FILL }
             val radius = stripH * 0.18f
             canvas.drawRoundRect(boxRect, radius, radius, bgP)
@@ -75,7 +77,7 @@ object ChordRenderer {
                 glyph = "\uE047",
                 x = cx,
                 midY = midY,
-                targetHeight = stripH * 0.86f,
+                targetHeight = stripH * 0.92f,
                 bravuraTypeface = bravuraTypeface,
                 color = symbolColor
             ) + stripH * 0.30f
@@ -87,7 +89,7 @@ object ChordRenderer {
                 glyph = "\uE048",
                 x = cx,
                 midY = midY,
-                targetHeight = stripH * 0.86f,
+                targetHeight = stripH * 0.92f,
                 bravuraTypeface = bravuraTypeface,
                 color = symbolColor
             ) + stripH * 0.30f
@@ -96,7 +98,7 @@ object ChordRenderer {
         if (!extraText.isNullOrBlank() && cx < maxRight - 6f) {
             val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = chordTypeface
-                textSize = stripH * 0.68f
+                textSize = stripH * 0.72f
                 color = symbolColor
             }
             val avail = (maxRight - cx).coerceAtLeast(6f)
@@ -182,7 +184,7 @@ object ChordRenderer {
         val avail = (rightAnchor - leftLimit).coerceAtLeast(10f)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = chordTypeface
-            textSize = (bandH * 0.78f).coerceAtLeast(7.5f)
+            textSize = (bandH * 0.86f).coerceAtLeast(8.5f)
             this.color = color
             textAlign = Paint.Align.RIGHT
         }
@@ -194,6 +196,111 @@ object ChordRenderer {
         p.getTextBounds(text, 0, text.length, b)
         val midY = (bandTop + bandBottom) / 2f
         canvas.drawText(text, rightAnchor, midY - (b.top + b.bottom) / 2f, p)
+    }
+
+    fun drawRhythmSymbol(
+        canvas: Canvas,
+        symbol: MusicSymbolType,
+        hasDot: Boolean,
+        boxLeft: Float,
+        boxTop: Float,
+        boxWidth: Float,
+        boxHeight: Float,
+        bravuraTypeface: Typeface,
+        color: Int
+    ) {
+        val cx = boxLeft + boxWidth / 2f
+        val topY = boxTop + boxHeight * 0.12f
+        val botY = boxTop + boxHeight * 0.84f
+        val targetStemH = (botY - topY).coerceAtLeast(6f)
+        val ry = (boxHeight * 0.115f).coerceAtLeast(1.5f)
+        val rx = ry * 1.42f
+
+        var dotAnchorX = cx + rx * 1.4f
+        var dotAnchorY = botY - ry
+
+        if (symbol == MusicSymbolType.TWO_EIGHTH_NOTES || symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES) {
+            val isSixteenth = symbol == MusicSymbolType.TWO_SIXTEENTH_NOTES
+            val maxSpread = (boxWidth * 0.24f).coerceAtMost(rx * 1.65f)
+            val cx1 = cx - maxSpread
+            val cx2 = cx + maxSpread
+            val cy = botY - ry
+            val stemW = (boxHeight * 0.048f).coerceIn(1f, 3f)
+            val beamW = (boxHeight * 0.095f).coerceIn(1.6f, 6f)
+
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
+            val stemP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = stemW; strokeCap = Paint.Cap.BUTT }
+            val beamP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = beamW; strokeCap = Paint.Cap.BUTT }
+
+            canvas.save()
+            canvas.rotate(-18f, cx1, cy)
+            canvas.drawOval(cx1 - rx, cy - ry, cx1 + rx, cy + ry, fillP)
+            canvas.restore()
+
+            canvas.save()
+            canvas.rotate(-18f, cx2, cy)
+            canvas.drawOval(cx2 - rx, cy - ry, cx2 + rx, cy + ry, fillP)
+            canvas.restore()
+
+            val stemX1 = cx1 + rx * 0.85f
+            val stemX2 = cx2 + rx * 0.85f
+            canvas.drawLine(stemX1, cy, stemX1, topY, stemP)
+            canvas.drawLine(stemX2, cy, stemX2, topY, stemP)
+            canvas.drawLine(stemX1 - stemW / 2f, topY + beamW / 2f, stemX2 + stemW / 2f, topY + beamW / 2f, beamP)
+            if (isSixteenth) {
+                val beam2Y = topY + beamW * 1.85f
+                canvas.drawLine(stemX1 - stemW / 2f, beam2Y, stemX2 + stemW / 2f, beam2Y, beamP)
+            }
+            dotAnchorX = cx2 + rx + boxHeight * 0.09f
+            dotAnchorY = cy
+        } else {
+            val glyph = symbol.smuflChar
+            val probeSize = 64f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = bravuraTypeface
+                textSize = probeSize
+                this.color = color
+            }
+            val b = Rect()
+            p.getTextBounds(glyph, 0, glyph.length, b)
+            val measuredH = b.height().toFloat().coerceAtLeast(1f)
+
+            val desiredH = when (symbol) {
+                MusicSymbolType.WHOLE_NOTE -> boxHeight * 0.28f
+                MusicSymbolType.WHOLE_REST, MusicSymbolType.HALF_REST -> boxHeight * 0.30f
+                MusicSymbolType.QUARTER_REST, MusicSymbolType.EIGHTH_REST, MusicSymbolType.SIXTEENTH_REST -> boxHeight * 0.62f
+                else -> targetStemH
+            }
+            p.textSize = probeSize * (desiredH / measuredH)
+            p.getTextBounds(glyph, 0, glyph.length, b)
+            val maxGlyphW = boxWidth * 0.82f
+            if (b.width() > maxGlyphW && b.width() > 1) {
+                p.textSize *= (maxGlyphW / b.width())
+                p.getTextBounds(glyph, 0, glyph.length, b)
+            }
+
+            val drawX = cx - (b.left + b.right) / 2f
+            val drawY = when (symbol) {
+                MusicSymbolType.HALF_NOTE, MusicSymbolType.QUARTER_NOTE,
+                MusicSymbolType.EIGHTH_NOTE, MusicSymbolType.SIXTEENTH_NOTE -> botY - b.bottom
+                MusicSymbolType.WHOLE_NOTE -> (botY - ry) - (b.top + b.bottom) / 2f
+                else -> (boxTop + boxHeight * 0.50f) - (b.top + b.bottom) / 2f
+            }
+            canvas.drawText(glyph, drawX, drawY, p)
+
+            dotAnchorX = cx + b.width() / 2f + boxHeight * 0.09f
+            dotAnchorY = when (symbol) {
+                MusicSymbolType.HALF_NOTE, MusicSymbolType.QUARTER_NOTE,
+                MusicSymbolType.EIGHTH_NOTE, MusicSymbolType.SIXTEENTH_NOTE -> botY - ry
+                else -> boxTop + boxHeight * 0.50f
+            }
+        }
+
+        if (hasDot) {
+            val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.FILL }
+            val dotR = (boxHeight * 0.065f).coerceIn(1.2f, 3.2f)
+            canvas.drawCircle(dotAnchorX.coerceAtMost(boxLeft + boxWidth - dotR - 1f), dotAnchorY, dotR, dotP)
+        }
     }
 
     private fun drawScaledBravuraSymbol(
@@ -238,14 +345,15 @@ object ChordRenderer {
         val n = chords.size
 
         var baseSize = when {
-            n >= 4 -> barHeight * 0.35f
-            n == 3 -> barHeight * 0.40f
-            n == 2 -> barHeight * 0.46f
-            else -> barHeight * 0.52f
+            n >= 4 -> barHeight * 0.42f
+            n == 3 -> barHeight * 0.45f
+            n == 2 -> barHeight * 0.49f
+            else -> barHeight * 0.53f
         }.coerceAtLeast(8f)
 
         var scaleX = 0.86f
-        val minGap = (baseSize * 0.22f).coerceAtLeast(3f)
+        val minGap = (baseSize * 0.20f).coerceAtLeast(2.5f)
+        val minReadableScaleX = 0.44f
 
         var measured = chords.map { measureChord(it, baseSize, scaleX, chordTypeface, bravuraTypeface) }
         var sumChordsW = measured.sumOf { it.totalWidth.toDouble() }.toFloat()
@@ -254,16 +362,16 @@ object ChordRenderer {
         if (sumChordsW + totalGapsW > availW) {
             val targetChordsW = (availW - totalGapsW).coerceAtLeast(availW * 0.72f)
             val neededScaleX = scaleX * (targetChordsW / sumChordsW.coerceAtLeast(1f))
-            if (neededScaleX >= 0.62f) {
+            if (neededScaleX >= minReadableScaleX) {
                 scaleX = neededScaleX
                 measured = chords.map { measureChord(it, baseSize, scaleX, chordTypeface, bravuraTypeface) }
             } else {
-                scaleX = 0.62f
+                scaleX = minReadableScaleX
                 measured = chords.map { measureChord(it, baseSize, scaleX, chordTypeface, bravuraTypeface) }
                 sumChordsW = measured.sumOf { it.totalWidth.toDouble() }.toFloat()
-                val compressedGap = (minGap * 0.6f).coerceAtLeast(2f) * (n - 1)
-                val targetW = (availW - compressedGap).coerceAtLeast(availW * 0.65f)
-                val sizeFactor = (targetW / sumChordsW.coerceAtLeast(1f)).coerceIn(0.40f, 1f)
+                val compressedGap = (minGap * 0.6f).coerceAtLeast(1.8f) * (n - 1)
+                val targetW = (availW - compressedGap).coerceAtLeast(availW * 0.68f)
+                val sizeFactor = (targetW / sumChordsW.coerceAtLeast(1f)).coerceIn(0.45f, 1f)
                 baseSize *= sizeFactor
                 measured = chords.map { measureChord(it, baseSize, scaleX, chordTypeface, bravuraTypeface) }
             }
@@ -277,9 +385,9 @@ object ChordRenderer {
         var cursorX = innerLeft
         measured.forEachIndexed { idx, m ->
             val baselineY = if (hasAnyBass) {
-                midY + m.rootCapH * 0.36f
+                midY + m.rootCapH * 0.24f
             } else {
-                midY + m.rootCapH * 0.48f
+                midY + m.rootCapH * 0.46f
             }
             drawSingleChord(canvas, m, cursorX, baselineY, chordTypeface, bravuraTypeface, color)
             cursorX += m.totalWidth + if (idx < n - 1) stepGap else 0f
@@ -325,22 +433,29 @@ object ChordRenderer {
             }
         }
 
+        val endsWithDim = tokens.lastOrNull() is QualityToken.DimSymbol
         val hasBass = chord.bassStep != null
         val bassLeadGap = if (hasBass) {
-            if (tokens.isEmpty() && chord.rootAlter == 0) baseSize * 0.03f else baseSize * 0.05f
+            when {
+                endsWithDim -> -minOf(qualW * 0.45f, baseSize * 0.14f)
+                tokens.isEmpty() && chord.rootAlter == 0 -> -baseSize * 0.02f
+                else -> -baseSize * 0.01f
+            }
         } else 0f
 
-        val bassSize = baseSize * 0.62f
+        val bassSize = baseSize * 0.54f
         val bassPaint = makePaint(chordTf, bassSize, scaleX, 0)
         val bassPrefixWidth = if (hasBass) bassPaint.measureText("/${chord.bassStep}") else 0f
         val bassAccWidth = if (hasBass && chord.bassAlter != 0) {
             val bBounds = Rect()
             bassPaint.getTextBounds("A", 0, 1, bBounds)
             val bassCapH = bBounds.height().toFloat().coerceAtLeast(bassSize * 0.68f)
-            baseSize * 0.02f + measureAccidentalWidth(chord.bassAlter, bassCapH, chordTf, bravuraTf, scaleX)
+            baseSize * 0.015f + measureAccidentalWidth(chord.bassAlter, bassCapH, chordTf, bravuraTf, scaleX)
         } else 0f
 
-        val totalWidth = rootWidth + rootAccWidth + qualW + bassLeadGap + bassPrefixWidth + bassAccWidth
+        val mainEnd = rootWidth + rootAccWidth + qualW
+        val bassEnd = mainEnd + bassLeadGap + bassPrefixWidth + bassAccWidth
+        val totalWidth = maxOf(mainEnd, bassEnd)
 
         return ChordMetrics(
             symbol = chord,
@@ -351,6 +466,7 @@ object ChordRenderer {
             rootAccWidth = rootAccWidth,
             qualityTokens = tokens,
             qualityWidth = qualW,
+            endsWithDim = endsWithDim,
             bassLeadGap = bassLeadGap,
             bassPrefixWidth = bassPrefixWidth,
             bassAccWidth = bassAccWidth,
@@ -415,15 +531,15 @@ object ChordRenderer {
         val bassStep = m.symbol.bassStep
         if (bassStep != null) {
             cx += m.bassLeadGap
-            val bassSize = m.baseSize * 0.62f
+            val bassSize = m.baseSize * 0.54f
             val bassPaint = makePaint(chordTf, bassSize, m.scaleX, color)
-            val bassBaselineY = baselineY + m.rootCapH * 0.20f
+            val bassBaselineY = baselineY + m.rootCapH * 0.36f
             val bassText = "/$bassStep"
             canvas.drawText(bassText, cx, bassBaselineY, bassPaint)
             cx += m.bassPrefixWidth
 
             if (m.symbol.bassAlter != 0) {
-                cx += m.baseSize * 0.02f
+                cx += m.baseSize * 0.015f
                 val bBounds = Rect()
                 bassPaint.getTextBounds("A", 0, 1, bBounds)
                 val bassCapH = bBounds.height().toFloat().coerceAtLeast(bassSize * 0.68f)
