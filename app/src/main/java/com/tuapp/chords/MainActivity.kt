@@ -215,7 +215,20 @@ class MainActivity : ComponentActivity() {
                         onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) }
                     )
 
-                    is AppRoute.SingleSong -> SingleSongViewer(route.song, database, settings) { currentRoute = AppRoute.Home }
+                    is AppRoute.SingleSong -> SingleSongViewer(
+                        songEntity = route.song,
+                        database = database,
+                        settings = settings,
+                        onBack = { currentRoute = AppRoute.Home },
+                        onExportPdf = { shift, fifths ->
+                            pendingExport = ExportRequest.SongPdf(route.song, shift, fifths)
+                            exportPdfLauncher.launch("${safeFile(route.song.title)}.pdf")
+                        },
+                        onExportXml = { shift, fifths ->
+                            pendingExport = ExportRequest.SongXml(route.song, shift, fifths)
+                            exportXmlLauncher.launch("${safeFile(route.song.title)}.musicxml")
+                        }
+                    )
 
                     is AppRoute.SetlistDetail -> SetlistDetailScreen(
                         setlistId = route.setlistId, database = database, onBack = { currentRoute = AppRoute.Home },
@@ -229,7 +242,15 @@ class MainActivity : ComponentActivity() {
 
                     is AppRoute.SetlistPager -> SetlistPagerScreen(
                         songsInSetlist = route.orderedSongs, initialSongIndex = route.initialIndex,
-                        database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) }
+                        database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) },
+                        onExportSongPdf = { s, shift, fifths ->
+                            pendingExport = ExportRequest.SongPdf(s, shift, fifths)
+                            exportPdfLauncher.launch("${safeFile(s.title)}.pdf")
+                        },
+                        onExportSongXml = { s, shift, fifths ->
+                            pendingExport = ExportRequest.SongXml(s, shift, fifths)
+                            exportXmlLauncher.launch("${safeFile(s.title)}.musicxml")
+                        }
                     )
                 }
 
@@ -274,7 +295,14 @@ private suspend fun resolveOrderedSetlistItems(database: AppDatabase, setlist: S
 }
 
 @Composable
-private fun SingleSongViewer(songEntity: SongEntity, database: AppDatabase, settings: AppSettings, onBack: () -> Unit) {
+private fun SingleSongViewer(
+    songEntity: SongEntity,
+    database: AppDatabase,
+    settings: AppSettings,
+    onBack: () -> Unit,
+    onExportPdf: (Int, Int) -> Unit,
+    onExportXml: (Int, Int) -> Unit
+) {
     val scope = rememberCoroutineScope()
     val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
         value = withContext(Dispatchers.IO) {
@@ -304,7 +332,9 @@ private fun SingleSongViewer(songEntity: SongEntity, database: AppDatabase, sett
                     database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, count))
                     database.annotationDao().trimSlotsAbove(songEntity.id, mNum, count)
                 }
-            }
+            },
+            onExportPdf = onExportPdf,
+            onExportXml = onExportXml
         )
     }
 }
