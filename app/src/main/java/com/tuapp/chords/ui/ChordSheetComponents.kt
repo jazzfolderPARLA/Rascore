@@ -23,7 +23,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -42,6 +41,7 @@ fun MeasureCell(
     hideTimeSigInside: Boolean,
     nextHasLeftBar: Boolean,
     slotCount: Int,
+    reserveTopSpace: Boolean,
     reserveAnnSpace: Boolean,
     reserveBottomSpace: Boolean,
     transposeSemitones: Int,
@@ -62,17 +62,17 @@ fun MeasureCell(
         measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths) }
     }
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
-    val isTwoDigitTs = (shownTimeSig?.first ?: 0) >= 10 || (shownTimeSig?.second ?: 0) >= 10
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
-    val baseH = if (reserveAnnSpace) 114.dp else 86.dp
-    val minH = if (reserveBottomSpace) baseH + 14.dp else baseH
+    val topStripDp = if (reserveTopSpace) 20.dp else 0.dp
+    val topBarOffsetDp = (if (reserveTopSpace) 23.dp else 10.dp) + (if (reserveAnnSpace) 28.dp else 0.dp)
+    val bottomPadDp = if (reserveBottomSpace) 16.dp else 3.dp
+    val minH = topBarOffsetDp + 63.dp + bottomPadDp
 
     Box(modifier = cellModifier.defaultMinSize(minHeight = minH)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val topY = if (reserveAnnSpace) 48.dp.toPx() else 20.dp.toPx()
-            val bottomPadPx = if (reserveBottomSpace) 16.dp.toPx() else 3.dp.toPx()
-            val bottomY = size.height - bottomPadPx
+            val topY = topBarOffsetDp.toPx()
+            val bottomY = size.height - bottomPadDp.toPx()
             val barH = bottomY - topY
             val midY = (topY + bottomY) / 2f
             val barColor = chartInk.copy(alpha = 0.94f)
@@ -84,27 +84,26 @@ fun MeasureCell(
             val dotY1 = topY + barH * 0.38f
             val dotY2 = topY + barH * 0.62f
 
-            val repeatStartX = when {
-                shownTimeSig != null && isTwoDigitTs -> 22.dp.toPx()
-                shownTimeSig != null -> 17.dp.toPx()
+            val leftBarX = when {
                 prevHasRepeatEnd -> 3.dp.toPx()
-                else -> 1.dp.toPx()
+                isFirstColumn -> 1.dp.toPx()
+                else -> 0.5.dp.toPx()
             }
             when {
                 measure.repeatStart -> {
-                    drawRect(barColor, topLeft = Offset(repeatStartX, topY), size = Size(thickW, barH))
-                    drawRect(barColor, topLeft = Offset(repeatStartX, topY), size = Size(thickW + wingLen, thinW))
-                    drawRect(barColor, topLeft = Offset(repeatStartX, bottomY - thinW), size = Size(thickW + wingLen, thinW))
-                    val thinX = repeatStartX + thickW + thinGap
+                    drawRect(barColor, topLeft = Offset(leftBarX, topY), size = Size(thickW, barH))
+                    drawRect(barColor, topLeft = Offset(leftBarX, topY), size = Size(thickW + wingLen, thinW))
+                    drawRect(barColor, topLeft = Offset(leftBarX, bottomY - thinW), size = Size(thickW + wingLen, thinW))
+                    val thinX = leftBarX + thickW + thinGap
                     drawLine(barColor, Offset(thinX, topY), Offset(thinX, bottomY), strokeWidth = thinW)
                     drawCircle(barColor, radius = dotR, center = Offset(thinX + 6.dp.toPx(), dotY1))
                     drawCircle(barColor, radius = dotR, center = Offset(thinX + 6.dp.toPx(), dotY2))
                 }
                 measure.doubleBarStart -> {
-                    drawLine(barColor, Offset(repeatStartX, topY), Offset(repeatStartX, bottomY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(repeatStartX + 4.dp.toPx(), topY), Offset(repeatStartX + 4.dp.toPx(), bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(leftBarX, topY), Offset(leftBarX, bottomY), strokeWidth = thinW)
+                    drawLine(barColor, Offset(leftBarX + 4.dp.toPx(), topY), Offset(leftBarX + 4.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
-                isFirstColumn -> drawLine(barColor, Offset(1.dp.toPx(), topY), Offset(1.dp.toPx(), bottomY), strokeWidth = thinW)
+                isFirstColumn -> drawLine(barColor, Offset(leftBarX, topY), Offset(leftBarX, bottomY), strokeWidth = thinW)
             }
 
             val rightEdge = if (isLastColumn) size.width - 1.5.dp.toPx() else size.width
@@ -130,6 +129,27 @@ fun MeasureCell(
                 !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
             }
 
+            if (reserveTopSpace && (measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || !measure.staffText.isNullOrBlank())) {
+                drawIntoCanvas { canvas ->
+                    ChordRenderer.drawTopStrip(
+                        canvas = canvas.nativeCanvas,
+                        rehearsalMark = measure.rehearsalMark,
+                        hasSegno = measure.hasSegno,
+                        hasCoda = measure.hasCoda,
+                        extraText = measure.staffText,
+                        startX = 3.dp.toPx(),
+                        maxRight = size.width - 2.dp.toPx(),
+                        stripTop = 1.dp.toPx(),
+                        stripBottom = topStripDp.toPx(),
+                        chordTypeface = chordTypeface,
+                        bravuraTypeface = bravuraTypeface,
+                        badgeBgColor = chartInk.toArgb(),
+                        badgeTextColor = chartBg.toArgb(),
+                        symbolColor = accentColor.toArgb()
+                    )
+                }
+            }
+
             if (measure.endingRole != EndingSpanRole.NONE && !measure.endingNumber.isNullOrBlank()) {
                 val bStartX = when {
                     measure.endingRole == EndingSpanRole.MIDDLE || measure.endingRole == EndingSpanRole.STOP -> 0f
@@ -145,6 +165,32 @@ fun MeasureCell(
                 drawLine(barColor, Offset(bStartX, topY), Offset(bEndX, topY), strokeWidth = thinW)
                 if (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) {
                     drawLine(barColor, Offset(bStartX, topY), Offset(bStartX, topY + 9.dp.toPx()), strokeWidth = thinW)
+                }
+            }
+
+            val leftBarExtent = when {
+                measure.repeatStart -> leftBarX + thickW + thinGap + 10.dp.toPx()
+                measure.doubleBarStart -> leftBarX + 7.dp.toPx()
+                else -> 3.dp.toPx()
+            }
+            var tsReserveEnd = leftBarExtent
+            if (shownTimeSig != null) {
+                drawIntoCanvas { canvas ->
+                    val tsStartX = leftBarExtent + 3.dp.toPx()
+                    val maxTsW = 24.dp.toPx()
+                    val tsW = ChordRenderer.measureTimeSignatureWidth(shownTimeSig.first, shownTimeSig.second, barH, chordTypeface, maxTsW)
+                    ChordRenderer.drawTimeSignature(
+                        canvas = canvas.nativeCanvas,
+                        beats = shownTimeSig.first,
+                        beatType = shownTimeSig.second,
+                        centerX = tsStartX + tsW / 2f,
+                        barTop = topY,
+                        barBot = bottomY,
+                        chordTypeface = chordTypeface,
+                        color = chartInk.toArgb(),
+                        maxWidth = maxTsW
+                    )
+                    tsReserveEnd = tsStartX + tsW + 3.5.dp.toPx()
                 }
             }
 
@@ -173,17 +219,7 @@ fun MeasureCell(
                 }
                 MeasureRepeatMode.TWO_BAR_FIRST -> {}
                 MeasureRepeatMode.NONE -> {
-                    val tsReserve = if (shownTimeSig != null) {
-                        if (isTwoDigitTs) 22.dp.toPx() else 17.dp.toPx()
-                    } else 0f
-                    val barLeftReserve = when {
-                        measure.repeatStart -> repeatStartX + 16.dp.toPx()
-                        measure.doubleBarStart -> repeatStartX + 7.dp.toPx()
-                        prevHasRepeatEnd -> 7.dp.toPx()
-                        isFirstColumn -> 5.dp.toPx()
-                        else -> 4.dp.toPx()
-                    }
-                    val innerLeft = maxOf(barLeftReserve, tsReserve) + 2.dp.toPx()
+                    val innerLeft = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 7.dp.toPx() else 4.dp.toPx()) + 2.dp.toPx()
                     val rightReserve = when {
                         measure.repeatEnd -> 19.dp.toPx()
                         measure.finalBarEnd -> 10.dp.toPx()
@@ -219,60 +255,42 @@ fun MeasureCell(
                 }
             }
 
-            if (!measure.repeatCountText.isNullOrBlank()) {
+            val bottomLabel = listOfNotNull(
+                measure.bottomText?.takeIf { it.isNotBlank() },
+                measure.repeatCountText?.takeIf { it.isNotBlank() }
+            ).joinToString(" ").ifBlank { null }
+
+            if (bottomLabel != null) {
                 drawIntoCanvas { canvas ->
-                    val repPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = chordTypeface
-                        textSize = 11.5.sp.toPx()
-                        color = chartInk.toArgb()
-                        textAlign = Paint.Align.RIGHT
-                    }
-                    val labelX = if (measure.repeatEnd) repeatEndOuterX else rightEdge - 2.dp.toPx()
-                    canvas.nativeCanvas.drawText(measure.repeatCountText, labelX, bottomY + 12.dp.toPx(), repPaint)
+                    val anchorX = if (measure.repeatEnd) repeatEndOuterX else rightEdge - 2.dp.toPx()
+                    val textColor = if (!measure.bottomText.isNullOrBlank()) accentColor.toArgb() else chartInk.toArgb()
+                    ChordRenderer.drawBottomText(
+                        canvas = canvas.nativeCanvas,
+                        text = bottomLabel,
+                        leftLimit = 2.dp.toPx(),
+                        rightAnchor = anchorX,
+                        bandTop = bottomY + 1.5.dp.toPx(),
+                        bandBottom = size.height,
+                        chordTypeface = chordTypeface,
+                        color = textColor
+                    )
                 }
             }
         }
 
         val leftPad = when {
-            shownTimeSig != null -> 3.dp
             measure.repeatStart -> 20.dp
             measure.doubleBarStart -> 10.dp
             prevHasRepeatEnd -> 6.dp
-            else -> 5.dp
+            else -> 4.dp
         }
         val rightPad = if (measure.repeatEnd) 18.dp else 5.dp
-        val bottomPad = if (reserveBottomSpace) 16.dp else 3.dp
 
-        Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPad)) {
-            Row(modifier = Modifier.fillMaxWidth().height(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (measure.rehearsalMark != null) {
-                    Box(modifier = Modifier.background(chartInk, RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                        Text(measure.rehearsalMark, color = chartBg, fontFamily = chordFont, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
-                val legacyTop = buildString {
-                    if (measure.hasSegno) append("𝄋 ")
-                    if (measure.hasCoda) append("⊕ ")
-                    if (!measure.bottomText.isNullOrBlank()) append("${measure.bottomText} ")
-                    if (!measure.staffText.isNullOrBlank()) append(measure.staffText)
-                }.trim()
-                if (legacyTop.isNotEmpty()) {
-                    val hasSegno = legacyTop.contains("𝄋")
-                    val hasCoda = legacyTop.contains("⊕")
-                    if (hasSegno) {
-                        Text("\uE047", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
-                        Spacer(Modifier.width(3.dp))
-                    }
-                    if (hasCoda) {
-                        Text("\uE048", color = accentColor, fontFamily = BravuraFontFamily, fontSize = 19.sp, lineHeight = 19.sp)
-                        Spacer(Modifier.width(3.dp))
-                    }
-                    val cleanExtra = legacyTop.replace("𝄋", "").replace("⊕", "").trim()
-                    if (cleanExtra.isNotEmpty()) {
-                        Text(cleanExtra, color = accentColor, fontFamily = chordFont, fontSize = 12.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+        Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPadDp)) {
+            if (reserveTopSpace) {
+                Spacer(Modifier.height(21.dp))
+            } else {
+                Spacer(Modifier.height(10.dp))
             }
 
             if (reserveAnnSpace) {
@@ -318,15 +336,6 @@ fun MeasureCell(
                         lineHeight = 12.sp,
                         modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp)
                     )
-                }
-                if (shownTimeSig != null) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    ) {
-                        Text("${shownTimeSig.first}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                        Text("${shownTimeSig.second}", color = chartInk, fontFamily = chordFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 15.sp)
-                    }
                 }
             }
         }
