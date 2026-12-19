@@ -1,16 +1,24 @@
 package com.tuapp.chords.ui
 
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
@@ -61,6 +70,7 @@ private val MinorKeys = listOf(
     KeyChoice("G#m", 8, 5), KeyChoice("Am", 9, 0),  KeyChoice("Bbm", 10, -5), KeyChoice("Bm", 11, 2)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChordSheetScreen(
     song: ParsedSong,
@@ -74,7 +84,9 @@ fun ChordSheetScreen(
     onSaveTranspose: (semitones: Int, targetFifths: Int) -> Unit,
     onSaveAnnotation: (measureNumber: Int, slotIndex: Int, symbol: MusicSymbolType, hasDot: Boolean, hasTie: Boolean) -> Unit,
     onDeleteAnnotation: (measureNumber: Int, slotIndex: Int) -> Unit,
-    onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit
+    onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit,
+    onExportPdf: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
+    onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
 ) {
     val view = LocalView.current
     DisposableEffect(view) {
@@ -98,7 +110,9 @@ fun ChordSheetScreen(
     var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
     var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
 
+    var showControlsBar by remember { mutableStateOf(false) }
     var showTransposeSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
@@ -108,6 +122,7 @@ fun ChordSheetScreen(
     val chartInk = if (isDark) Color(0xFFF3F3F5) else Color(0xFF23201B)
     val chartMuted = if (isDark) Color(0xFFA8A8B2) else Color(0xFF6B655B)
     val accentColor = if (isDark) Color(0xFF64B5F6) else Color(0xFF1E5F9E)
+    val barSurface = if (isDark) Color(0xFF18181F).copy(alpha = 0.96f) else Color(0xFFECE4D5).copy(alpha = 0.96f)
 
     val keyList = if (song.isMinor) MinorKeys else MajorKeys
     val originalKey = remember(song) { keyList.minByOrNull { abs(it.fifths - song.originalFifths) } ?: keyList.first() }
@@ -123,81 +138,83 @@ fun ChordSheetScreen(
     val measureRows = remember(song.measures) { buildMeasureRows(song.measures) }
     val defaultSlots = song.beatsPerMeasure.coerceIn(2, 12)
 
-    Scaffold(
-        containerColor = chartBg,
-        contentColor = chartInk,
-        topBar = {
-            Column(
-                modifier = Modifier.fillMaxWidth().background(chartBg).statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = chartMuted)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(chartBg)
+            .pointerInput(isEditMode) {
+                detectTapGestures(
+                    onTap = {
+                        if (!isEditMode) showControlsBar = !showControlsBar
                     }
+                )
+            }
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 3.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
                     Text(
                         text = song.title,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center,
                         color = chartInk,
                         fontFamily = activeChordFont,
-                        fontSize = 21.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    TextButton(
-                        onClick = { showTransposeSheet = true },
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Icon(Icons.Default.Tune, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(currentKeyLabel, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    val leftInfo = buildString {
+                        if (song.style.isNotBlank()) append(song.style)
+                        if (song.tempo != null) {
+                            if (isNotEmpty()) append("  •  ")
+                            append("${song.tempo} bpm")
+                        }
+                        if (setlistPositionLabel != null) {
+                            if (isNotEmpty()) append("  •  ")
+                            append(setlistPositionLabel)
+                        }
                     }
-                    IconButton(onClick = { isEditMode = !isEditMode }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Anotar", tint = if (isEditMode) accentColor else chartMuted, modifier = Modifier.size(18.dp))
+                    if (leftInfo.isNotBlank() || song.composer.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                leftInfo,
+                                color = chartMuted,
+                                fontFamily = activeChordFont,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (song.composer.isNotBlank()) {
+                                Text(
+                                    song.composer,
+                                    color = chartMuted,
+                                    fontFamily = activeChordFont,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
+            }
 
-                val leftInfo = buildString {
-                    if (song.style.isNotBlank()) append("(${song.style})")
-                    if (song.tempo != null) { if (isNotEmpty()) append(" "); append("♩=${song.tempo}") }
-                    if (setlistPositionLabel != null) { if (isNotEmpty()) append("  •  "); append(setlistPositionLabel) }
-                }
-                if (leftInfo.isNotBlank() || song.composer.isNotBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(leftInfo, color = chartMuted, fontFamily = activeChordFont, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (song.composer.isNotBlank()) {
-                            Text(song.composer, color = chartMuted, fontFamily = activeChordFont, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            if (isEditMode) {
-                Surface(color = accentColor.copy(alpha = 0.2f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Modo Anotación: toca arriba de un compás", color = chartInk, fontSize = 13.sp)
-                        IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = chartInk)
-                        }
-                    }
-                }
-            }
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().background(chartBg).padding(padding).padding(horizontal = 2.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
             itemsIndexed(measureRows) { rowIndex, rowMeasures ->
                 val rowHasTop = rowMeasures.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || !it.staffText.isNullOrBlank() }
                 val rowHasAnnotations = isEditMode || rowMeasures.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() }
@@ -210,8 +227,8 @@ fun ChordSheetScreen(
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     Canvas(modifier = Modifier.width(21.dp).fillMaxHeight()) {
                         if (gutterTimeSig != null) {
-                            val topBarOffset = (if (rowHasTop) 23.dp else 10.dp) + (if (rowHasAnnotations) 28.dp else 0.dp)
-                            val bottomPad = if (rowHasBottom) 16.dp else 3.dp
+                            val topBarOffset = (if (rowHasTop) 25.dp else 10.dp) + (if (rowHasAnnotations) 28.dp else 0.dp)
+                            val bottomPad = if (rowHasBottom) 19.dp else 3.dp
                             val barTop = topBarOffset.toPx()
                             val barBot = size.height - bottomPad.toPx()
                             drawIntoCanvas { canvas ->
@@ -235,7 +252,7 @@ fun ChordSheetScreen(
                         if (measure != null) {
                             val prevM = rowMeasures.getOrNull(col - 1)
                             val nextM = rowMeasures.getOrNull(col + 1)
-                            val nextHasLeftBar = nextM != null && nextM.timeSignatureChange == null && (nextM.repeatStart || nextM.doubleBarStart)
+                            val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
                             val slots = gridsByMeasure[measure.number] ?: defaultSlots
                             MeasureCell(
                                 measure = measure,
@@ -268,7 +285,87 @@ fun ChordSheetScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(28.dp)) }
+            item { Spacer(Modifier.height(36.dp)) }
+        }
+
+        AnimatedVisibility(
+            visible = showControlsBar && !isEditMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                color = barSurface,
+                contentColor = chartInk,
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = chartInk)
+                    }
+                    Text(
+                        text = song.title,
+                        modifier = Modifier.weight(1f),
+                        color = chartInk,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(
+                        onClick = { showTransposeSheet = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = "\uE260\uE262",
+                            fontFamily = BravuraFontFamily,
+                            fontSize = 18.sp,
+                            color = accentColor
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(currentKeyLabel, color = accentColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    IconButton(onClick = {
+                        showControlsBar = false
+                        isEditMode = true
+                    }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Modo edición", tint = chartInk)
+                    }
+                    IconButton(onClick = { showExportSheet = true }) {
+                        Icon(Icons.Default.Share, contentDescription = "Exportar", tint = chartInk)
+                    }
+                }
+            }
+        }
+
+        if (isEditMode) {
+            Surface(
+                color = barSurface,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Modo Anotación: toca arriba de un compás", color = chartInk, fontSize = 13.sp)
+                    IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = chartInk)
+                    }
+                }
+            }
         }
     }
 
@@ -288,6 +385,30 @@ fun ChordSheetScreen(
             },
             onDismiss = { showTransposeSheet = false }
         )
+    }
+
+    if (showExportSheet) {
+        ModalBottomSheet(onDismissRequest = { showExportSheet = false }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text("Exportar ${song.title} ($currentKeyLabel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Exportar como PDF") },
+                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showExportSheet = false
+                        onExportPdf(transposeSemitones, activeFifths)
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Exportar como MusicXML (.musicxml)") },
+                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showExportSheet = false
+                        onExportXml(transposeSemitones, activeFifths)
+                    }
+                )
+            }
+        }
     }
 
     editingSlot?.let { (measureNum, slotIdx) ->
