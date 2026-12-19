@@ -395,4 +395,113 @@ fun ChordSheetScreen(
                         Text(currentKeyLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     IconButton(onClick = {
-       
+                        showControlsBar = false
+                        isEditMode = true
+                    }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Modo edición", tint = Color.White)
+                    }
+                    IconButton(onClick = { showExportSheet = true }) {
+                        Icon(Icons.Default.Share, contentDescription = "Exportar", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        if (isEditMode) {
+            Surface(
+                color = toolBarOrange,
+                contentColor = Color.White,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Modo Edición: toca arriba de un compás", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showTransposeSheet) {
+        TransposeBottomSheet(
+            keys = keyList,
+            originalKey = originalKey,
+            activeKeyLabel = currentKeyLabel,
+            onSelectKey = { chosen ->
+                val shift = ((chosen.semitoneFromC - originalKey.semitoneFromC) % 12 + 12) % 12
+                transposeSemitones = shift; activeFifths = chosen.fifths
+                onSaveTranspose(shift, chosen.fifths); showTransposeSheet = false
+            },
+            onResetOriginal = {
+                transposeSemitones = 0; activeFifths = song.originalFifths
+                onSaveTranspose(0, song.originalFifths); showTransposeSheet = false
+            },
+            onDismiss = { showTransposeSheet = false }
+        )
+    }
+
+    if (showExportSheet) {
+        ModalBottomSheet(onDismissRequest = { showExportSheet = false }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text("Exportar ${song.title} ($currentKeyLabel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                ListItem(
+                    headlineContent = { Text("Exportar como PDF") },
+                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showExportSheet = false
+                        onExportPdf(transposeSemitones, activeFifths)
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("Exportar como MusicXML (.musicxml)") },
+                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showExportSheet = false
+                        onExportXml(transposeSemitones, activeFifths)
+                    }
+                )
+            }
+        }
+    }
+
+    editingSlot?.let { (measureNum, slotIdx) ->
+        val currentSlots = gridsByMeasure[measureNum] ?: defaultSlots
+        val measureAnns = annotationsByMeasure[measureNum].orEmpty()
+        AnnotationPickerSheet(
+            measureNumber = measureNum,
+            initialSlotIndex = slotIdx,
+            currentSlotCount = currentSlots,
+            annotationsInMeasure = measureAnns,
+            onChangeSlotCount = { newCount -> onChangeMeasureSlots(measureNum, newCount) },
+            onConfirm = { targetSlot, symbol, hasDot, hasTie ->
+                onSaveAnnotation(measureNum, targetSlot, symbol, hasDot, hasTie)
+                editingSlot = null
+            },
+            onDelete = { targetSlot ->
+                onDeleteAnnotation(measureNum, targetSlot)
+                editingSlot = null
+            },
+            onDismiss = { editingSlot = null }
+        )
+    }
+}
+
+private fun buildMeasureRows(measures: List<ParsedMeasure>): List<List<ParsedMeasure>> {
+    val rows = mutableListOf<List<ParsedMeasure>>()
+    var current = mutableListOf<ParsedMeasure>()
+    for (m in measures) {
+        if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
+        current.add(m)
+        if (current.size == 4) { rows.add(current); current = mutableListOf() }
+    }
+    if (current.isNotEmpty()) rows.add(current)
+    return rows
+}
