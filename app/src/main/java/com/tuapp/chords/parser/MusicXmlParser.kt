@@ -77,6 +77,8 @@ object MusicXmlParser {
         var composerFromCreator = false
         var style = ""
         var tempo: Int? = null
+        var tempoBeatUnit = "quarter"
+        var tempoBeatDot = false
         var isIRealPro = false
         var originalFifths = 0
         var isMinor = false
@@ -115,7 +117,11 @@ object MusicXmlParser {
                     "credit" -> {
                         val (creditType, txt) = MusicXmlTagReaders.readCredit(parser)
                         if (txt.isNotBlank() && txt != title && !txt.matches(Regex("^\\d+$"))) {
-                            if (tempo == null) tempo = MusicXmlTagReaders.extractTempoFromWords(txt)
+                            if (tempo == null) {
+                                MusicXmlTagReaders.extractTempoInfoFromWords(txt)?.let { (bpm, unit, dot) ->
+                                    tempo = bpm; tempoBeatUnit = unit; tempoBeatDot = dot
+                                }
+                            }
                             when (creditType) {
                                 "composer" -> if (!composerFromCreator) composer = txt
                                 "subtitle" -> if (style.isBlank()) style = txt.removeSurrounding("(", ")")
@@ -143,9 +149,13 @@ object MusicXmlParser {
                                     }
                                 },
                                 onFirstMeasureFinished = { firstTimeCaptured = true },
-                                onMeta = { foundStyle, foundTempo ->
+                                onMeta = { foundStyle, foundTempo, foundUnit, foundDot ->
                                     if (style.isBlank() && !foundStyle.isNullOrBlank()) style = foundStyle
-                                    if (tempo == null && foundTempo != null) tempo = foundTempo
+                                    if (tempo == null && foundTempo != null) {
+                                        tempo = foundTempo
+                                        if (!foundUnit.isNullOrBlank()) tempoBeatUnit = foundUnit
+                                        if (foundDot != null) tempoBeatDot = foundDot
+                                    }
                                 },
                                 currentDivisions = { divisions },
                                 measuresOut = measures
@@ -164,6 +174,8 @@ object MusicXmlParser {
             composer = composer,
             style = style,
             tempo = tempo,
+            tempoBeatUnit = tempoBeatUnit,
+            tempoBeatDot = tempoBeatDot,
             originalFifths = originalFifths,
             isMinor = isMinor,
             beatsPerMeasure = beats,
@@ -177,7 +189,7 @@ object MusicXmlParser {
         isIRealPro: () -> Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onFirstMeasureFinished: () -> Unit,
-        onMeta: (String?, Int?) -> Unit,
+        onMeta: (String?, Int?, String?, Boolean?) -> Unit,
         currentDivisions: () -> Int,
         measuresOut: MutableList<ParsedMeasure>
     ) {
@@ -353,7 +365,7 @@ object MusicXmlParser {
         measureNumber: Int,
         isFirstMeasure: Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
-        onMeta: (String?, Int?) -> Unit,
+        onMeta: (String?, Int?, String?, Boolean?) -> Unit,
         currentDivisions: () -> Int,
         lastKnownTime: Pair<Int, Int>?
     ): RawMeasureData {
@@ -381,7 +393,9 @@ object MusicXmlParser {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
                     "print" -> if (parser.getAttributeValue(null, "new-system") == "yes") startsNewLine = true
-                    "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let { onMeta(null, it) }
+                    "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let {
+                        onMeta(null, it, "quarter", false)
+                    }
                     "attributes" -> {
                         val attr = MusicXmlTagReaders.readAttributes(parser)
                         onAttributes(attr.divisions, attr.fifths, attr.isMinor, attr.beats, attr.beatType)
@@ -395,15 +409,15 @@ object MusicXmlParser {
                     "direction" -> {
                         val dir = MusicXmlTagReaders.readDirection(parser)
                         if (!dir.rehearsal.isNullOrBlank()) rehearsal = dir.rehearsal
-                        if (dir.tempo != null) onMeta(null, dir.tempo)
+                        if (dir.tempo != null) onMeta(null, dir.tempo, dir.beatUnit, dir.beatDot)
                         if (dir.hasSegno) hasSegno = true
                         if (dir.hasCoda) hasCoda = true
                         if (!dir.words.isNullOrBlank()) {
-                            val inlineTempo = MusicXmlTagReaders.extractTempoFromWords(dir.words)
-                            if (inlineTempo != null) onMeta(null, inlineTempo)
+                            val inlineTempo = MusicXmlTagReaders.extractTempoInfoFromWords(dir.words)
+                            if (inlineTempo != null) onMeta(null, inlineTempo.first, inlineTempo.second, inlineTempo.third)
                             when {
                                 isFirstMeasure && !MusicXmlTagReaders.isNavOrRepeatWord(dir.words) ->
-                                    onMeta(dir.words.removeSurrounding("(", ")"), inlineTempo)
+                                    onMeta(dir.words.removeSurrounding("(", ")"), inlineTempo?.first, inlineTempo?.second, inlineTempo?.third)
                                 MusicXmlTagReaders.isRepeatCountWord(dir.words) ->
                                     repeatCountText = dir.words.trim()
                                 MusicXmlTagReaders.isBottomNavWord(dir.words) ->
