@@ -1,5 +1,6 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import com.tuapp.chords.R
 import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.ParsedMeasure
@@ -73,6 +76,19 @@ fun ChordSheetScreen(
     DisposableEffect(view) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
+    }
+
+    val context = LocalContext.current
+    val chordTypeface = remember(settings.fontStyle) {
+        val resId = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) {
+            R.font.petaluma_script
+        } else {
+            R.font.barlow_condensed_bold
+        }
+        ResourcesCompat.getFont(context, resId) ?: Typeface.DEFAULT_BOLD
+    }
+    val bravuraTypeface = remember {
+        ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT
     }
 
     var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
@@ -183,6 +199,7 @@ fun ChordSheetScreen(
                 val firstMeasure = rowMeasures.firstOrNull()
                 val gutterTimeSig = firstMeasure?.timeSignatureChange
                     ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
+                val colsInRow = maxOf(4, rowMeasures.size)
 
                 Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     Column(
@@ -201,7 +218,7 @@ fun ChordSheetScreen(
                         }
                     }
 
-                    for (col in 0 until 4) {
+                    for (col in 0 until colsInRow) {
                         val measure = rowMeasures.getOrNull(col)
                         if (measure != null) {
                             val nextM = rowMeasures.getOrNull(col + 1)
@@ -219,6 +236,8 @@ fun ChordSheetScreen(
                                 annotations = annotationsByMeasure[measure.number].orEmpty(),
                                 isEditMode = isEditMode,
                                 chordFont = activeChordFont,
+                                chordTypeface = chordTypeface,
+                                bravuraTypeface = bravuraTypeface,
                                 chartBg = chartBg,
                                 chartInk = chartInk,
                                 chartMuted = chartMuted,
