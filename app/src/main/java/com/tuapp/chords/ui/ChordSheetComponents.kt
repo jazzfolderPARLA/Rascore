@@ -64,10 +64,10 @@ fun MeasureCell(
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
-    val topStripDp = if (reserveTopSpace) 20.dp else 0.dp
-    val topBarOffsetDp = (if (reserveTopSpace) 23.dp else 10.dp) + (if (reserveAnnSpace) 28.dp else 0.dp)
-    val bottomPadDp = if (reserveBottomSpace) 16.dp else 3.dp
-    val minH = topBarOffsetDp + 63.dp + bottomPadDp
+    val topStripDp = if (reserveTopSpace) 22.dp else 0.dp
+    val topBarOffsetDp = (if (reserveTopSpace) 25.dp else 10.dp) + (if (reserveAnnSpace) 28.dp else 0.dp)
+    val bottomPadDp = if (reserveBottomSpace) 19.dp else 3.dp
+    val minH = topBarOffsetDp + 64.dp + bottomPadDp
 
     Box(modifier = cellModifier.defaultMinSize(minHeight = minH)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -80,7 +80,7 @@ fun MeasureCell(
             val thinW = 1.35.dp.toPx()
             val thinGap = 2.6.dp.toPx()
             val wingLen = 3.dp.toPx()
-            val dotR = 2.9.dp.toPx()
+            val dotR = 3.2.dp.toPx()
             val dotY1 = topY + barH * 0.38f
             val dotY2 = topY + barH * 0.62f
 
@@ -123,8 +123,10 @@ fun MeasureCell(
                     drawLine(barColor, Offset(rightEdge - thickW - 3.dp.toPx(), topY), Offset(rightEdge - thickW - 3.dp.toPx(), bottomY), strokeWidth = thinW)
                 }
                 measure.doubleBarEnd -> {
-                    drawLine(barColor, Offset(rightEdge - 4.dp.toPx(), topY), Offset(rightEdge - 4.dp.toPx(), bottomY), strokeWidth = thinW)
-                    drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
+                    if (!nextHasLeftBar) {
+                        drawLine(barColor, Offset(rightEdge - 4.dp.toPx(), topY), Offset(rightEdge - 4.dp.toPx(), bottomY), strokeWidth = thinW)
+                        drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
+                    }
                 }
                 !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
             }
@@ -194,28 +196,28 @@ fun MeasureCell(
                 }
             }
 
-            val slashW = 2.7.dp.toPx()
-            val repDotR = 2.6.dp.toPx()
+            val slashW = 2.9.dp.toPx()
+            val repDotR = 2.9.dp.toPx()
             when (measure.repeatMode) {
                 MeasureRepeatMode.ONE_BAR -> {
                     val cx = size.width / 2f
-                    drawLine(barColor, Offset(cx - 7.dp.toPx(), midY + 9.dp.toPx()), Offset(cx + 7.dp.toPx(), midY - 9.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 7.dp.toPx(), midY - 4.5.dp.toPx()))
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 7.dp.toPx(), midY + 4.5.dp.toPx()))
+                    drawLine(barColor, Offset(cx - 8.dp.toPx(), midY + 10.dp.toPx()), Offset(cx + 8.dp.toPx(), midY - 10.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 8.dp.toPx(), midY - 5.dp.toPx()))
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 8.dp.toPx(), midY + 5.dp.toPx()))
                 }
                 MeasureRepeatMode.TWO_BAR_SECOND -> {
                     val cx = if (isFirstColumn) size.width * 0.5f else 0f
                     if (!isFirstColumn) {
                         drawRect(
                             color = chartBg,
-                            topLeft = Offset(cx - 8.dp.toPx(), midY - 11.5.dp.toPx()),
-                            size = Size(16.dp.toPx(), 23.dp.toPx())
+                            topLeft = Offset(cx - 9.5.dp.toPx(), midY - 12.5.dp.toPx()),
+                            size = Size(19.dp.toPx(), 25.dp.toPx())
                         )
                     }
-                    drawLine(barColor, Offset(cx - 8.5.dp.toPx(), midY + 9.5.dp.toPx()), Offset(cx + 1.2.dp.toPx(), midY - 9.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
-                    drawLine(barColor, Offset(cx - 1.2.dp.toPx(), midY + 9.5.dp.toPx()), Offset(cx + 8.5.dp.toPx(), midY - 9.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 9.2.dp.toPx(), midY - 4.dp.toPx()))
-                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 9.2.dp.toPx(), midY + 4.dp.toPx()))
+                    drawLine(barColor, Offset(cx - 9.5.dp.toPx(), midY + 10.5.dp.toPx()), Offset(cx + 1.4.dp.toPx(), midY - 10.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
+                    drawLine(barColor, Offset(cx - 1.4.dp.toPx(), midY + 10.5.dp.toPx()), Offset(cx + 9.5.dp.toPx(), midY - 10.5.dp.toPx()), strokeWidth = slashW, cap = StrokeCap.Round)
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx - 10.5.dp.toPx(), midY - 4.5.dp.toPx()))
+                    drawCircle(barColor, radius = repDotR, center = Offset(cx + 10.5.dp.toPx(), midY + 4.5.dp.toPx()))
                 }
                 MeasureRepeatMode.TWO_BAR_FIRST -> {}
                 MeasureRepeatMode.NONE -> {
@@ -288,7 +290,7 @@ fun MeasureCell(
 
         Column(modifier = Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPadDp)) {
             if (reserveTopSpace) {
-                Spacer(Modifier.height(21.dp))
+                Spacer(Modifier.height(23.dp))
             } else {
                 Spacer(Modifier.height(10.dp))
             }
@@ -331,9 +333,9 @@ fun MeasureCell(
                         "${measure.endingNumber}.",
                         color = chartInk,
                         fontFamily = chordFont,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 12.sp,
+                        lineHeight = 13.sp,
                         modifier = Modifier.align(Alignment.TopStart).padding(top = 2.dp, start = 1.dp)
                     )
                 }
