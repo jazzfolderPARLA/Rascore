@@ -37,6 +37,8 @@ data class ParsedSong(
     val composer: String,
     val style: String = "",
     val tempo: Int? = null,
+    val tempoBeatUnit: String = "quarter",
+    val tempoBeatDot: Boolean = false,
     val originalFifths: Int,
     val isMinor: Boolean,
     val beatsPerMeasure: Int,
@@ -48,6 +50,8 @@ internal data class DirInfo(
     val rehearsal: String? = null,
     val words: String? = null,
     val tempo: Int? = null,
+    val beatUnit: String? = null,
+    val beatDot: Boolean = false,
     val hasSegno: Boolean = false,
     val hasCoda: Boolean = false
 )
@@ -81,6 +85,14 @@ internal object MusicXmlTagReaders {
         else -> raw
     }
 
+    fun tempoSymbolSmufl(beatUnit: String): String = when (beatUnit.lowercase()) {
+        "whole" -> "\uE1D2"
+        "half" -> "\uE1D3"
+        "eighth" -> "\uE1D7"
+        "16th" -> "\uE1D9"
+        else -> "\uE1D5"
+    }
+
     fun isRepeatCountWord(word: String): Boolean = repeatCountRegex.matches(word.trim())
 
     fun isNavOrRepeatWord(word: String): Boolean {
@@ -103,10 +115,28 @@ internal object MusicXmlTagReaders {
             w.contains("al fine")
     }
 
-    fun extractTempoFromWords(words: String): Int? {
-        val match = Regex("(?:=|bpm\\s*|tempo\\s*:?\\s*)\\s*(\\d{2,3})", RegexOption.IGNORE_CASE).find(words)
-            ?: Regex("^(\\d{2,3})\\s*bpm$", RegexOption.IGNORE_CASE).find(words.trim())
-        return match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 30..320 }
+    fun extractTempoFromWords(words: String): Int? = extractTempoInfoFromWords(words)?.first
+
+    fun extractTempoInfoFromWords(words: String): Triple<Int, String, Boolean>? {
+        val trimmed = words.trim()
+        val symMatch = Regex("(𝅝|𝅗𝅥|♩|♪|q|h|e)(\\.?)\\s*=\\s*(\\d{2,3})", RegexOption.IGNORE_CASE).find(trimmed)
+        if (symMatch != null) {
+            val bpm = symMatch.groupValues[3].toIntOrNull()?.takeIf { it in 30..320 }
+            if (bpm != null) {
+                val unit = when (symMatch.groupValues[1].lowercase()) {
+                    "𝅝" -> "whole"
+                    "𝅗𝅥", "h" -> "half"
+                    "♪", "e" -> "eighth"
+                    else -> "quarter"
+                }
+                val dot = symMatch.groupValues[2] == "."
+                return Triple(bpm, unit, dot)
+            }
+        }
+        val match = Regex("(?:=|bpm\\s*|tempo\\s*:?\\s*)\\s*(\\d{2,3})", RegexOption.IGNORE_CASE).find(trimmed)
+            ?: Regex("^(\\d{2,3})\\s*bpm$", RegexOption.IGNORE_CASE).find(trimmed)
+        val bpm = match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 30..320 } ?: return null
+        return Triple(bpm, "quarter", false)
     }
 
     fun readCredit(parser: XmlPullParser): Pair<String?, String> {
@@ -131,6 +161,8 @@ internal object MusicXmlTagReaders {
         var rehearsal: String? = null
         var words: String? = null
         var tempo: Int? = null
+        var beatUnit: String? = null
+        var beatDot = false
         var hasSegno = false
         var hasCoda = false
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "direction")) {
@@ -143,13 +175,17 @@ internal object MusicXmlTagReaders {
                     }
                     "segno" -> hasSegno = true
                     "coda" -> hasCoda = true
+                    "beat-unit" -> beatUnit = cleanText(parser.nextText()).lowercase()
+                    "beat-unit-dot" -> beatDot = true
                     "per-minute" -> tempo = cleanText(parser.nextText()).toFloatOrNull()?.toInt()
-                    "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let { tempo = it }
+                    "sound" -> parser.getAttributeValue(null, "tempo")?.toFloatOrNull()?.toInt()?.let {
+                        if (tempo == null) tempo = it
+                    }
                 }
             }
             parser.next()
         }
-        return DirInfo(rehearsal, words, tempo, hasSegno, hasCoda)
+        return DirInfo(rehearsal, words, tempo, beatUnit, beatDot, hasSegno, hasCoda)
     }
 
     fun readBarline(parser: XmlPullParser): BarlineInfo {
