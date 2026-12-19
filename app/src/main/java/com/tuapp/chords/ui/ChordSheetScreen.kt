@@ -171,10 +171,14 @@ fun ChordSheetScreen(
                 row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
             }
 
+            val topCount = rowHasTopList.count { it }
+            val annCount = rowHasAnnList.count { it }
+            val botCount = rowHasBotList.count { it }
+
             val compactFixedDp = headerEstDp +
-                rowHasTopList.sumOf { if (it) 18 else 5 }.dp +
-                rowHasAnnList.sumOf { if (it) 22 else 0 }.dp +
-                rowHasBotList.sumOf { if (it) 15 else 2 }.dp +
+                (topCount * 18 + (rowCount - topCount) * 5).dp +
+                (annCount * 22).dp +
+                (botCount * 15 + (rowCount - botCount) * 2).dp +
                 ((rowCount - 1) * 3).dp + 6.dp
 
             val compactBarH = (maxHeight - compactFixedDp) / rowCount
@@ -189,10 +193,10 @@ fun ChordSheetScreen(
             val rowGapDp = if (useRoomy) 7.dp else 3.dp
 
             val finalFixedDp = headerEstDp +
-                rowHasTopList.sumOf { if (it) (topStripDp + topGapDp).value.toInt() else plainTopDp.value.toInt() }.dp +
-                rowHasAnnList.sumOf { if (it) annHeightDp.value.toInt() else 0 }.dp +
-                rowHasBotList.sumOf { if (it) bottomBandDp.value.toInt() else plainBottomDp.value.toInt() }.dp +
-                ((rowCount - 1) * rowGapDp.value.toInt()).dp + 6.dp
+                (topStripDp + topGapDp) * topCount + plainTopDp * (rowCount - topCount) +
+                annHeightDp * annCount +
+                bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) +
+                rowGapDp * (rowCount - 1) + 6.dp
 
             val barHeightDp = ((maxHeight - finalFixedDp) / rowCount).coerceIn(34.dp, 64.dp)
 
