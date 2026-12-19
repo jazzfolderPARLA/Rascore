@@ -109,20 +109,20 @@ object ChordRenderer {
         if (!rehearsalMark.isNullOrBlank()) {
             val badgeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = chordTypeface
-                textSize = stripH * 0.80f
+                textSize = stripH * 0.84f
                 color = badgeTextColor
             }
             val tb = Rect()
             badgeP.getTextBounds(rehearsalMark, 0, rehearsalMark.length, tb)
             val padX = stripH * 0.28f
             val boxW = badgeP.measureText(rehearsalMark) + padX * 2f
-            val boxRect = RectF(cx, stripTop + stripH * 0.04f, cx + boxW, stripBottom - stripH * 0.04f)
+            val boxRect = RectF(cx, stripTop + stripH * 0.03f, cx + boxW, stripBottom - stripH * 0.03f)
             val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = badgeBgColor; style = Paint.Style.FILL }
             val radius = stripH * 0.18f
             canvas.drawRoundRect(boxRect, radius, radius, bgP)
             val textY = midY - (tb.top + tb.bottom) / 2f
             canvas.drawText(rehearsalMark, cx + padX, textY, badgeP)
-            cx += boxW + stripH * 0.36f
+            cx += boxW + stripH * 0.34f
         }
 
         if (hasSegno) {
@@ -131,7 +131,7 @@ object ChordRenderer {
                 glyph = "\uE047",
                 x = cx,
                 midY = midY,
-                targetHeight = stripH * 0.92f,
+                targetHeight = stripH * 0.96f,
                 bravuraTypeface = bravuraTypeface,
                 color = symbolColor
             ) + stripH * 0.30f
@@ -143,7 +143,7 @@ object ChordRenderer {
                 glyph = "\uE048",
                 x = cx,
                 midY = midY,
-                targetHeight = stripH * 0.92f,
+                targetHeight = stripH * 0.96f,
                 bravuraTypeface = bravuraTypeface,
                 color = symbolColor
             ) + stripH * 0.30f
@@ -152,7 +152,7 @@ object ChordRenderer {
         if (!extraText.isNullOrBlank() && cx < maxRight - 6f) {
             val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = chordTypeface
-                textSize = stripH * 0.72f
+                textSize = stripH * 0.78f
                 color = symbolColor
             }
             val avail = (maxRight - cx).coerceAtLeast(6f)
@@ -234,11 +234,11 @@ object ChordRenderer {
         chordTypeface: Typeface,
         color: Int
     ) {
-        val bandH = (bandBottom - bandTop).coerceAtLeast(8f)
+        val bandH = (bandBottom - bandTop).coerceAtLeast(10f)
         val avail = (rightAnchor - leftLimit).coerceAtLeast(10f)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = chordTypeface
-            textSize = (bandH * 0.86f).coerceAtLeast(8.5f)
+            textSize = (bandH * 0.88f).coerceAtLeast(10f)
             this.color = color
             textAlign = Paint.Align.RIGHT
         }
