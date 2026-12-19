@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,8 +59,16 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Rascore", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                ),
                 actions = {
-                    TextButton(onClick = { showImportOptionsSheet = true }) {
+                    TextButton(
+                        onClick = { showImportOptionsSheet = true },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                    ) {
                         Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Importar")
@@ -74,12 +83,16 @@ fun HomeScreen(
             if (selectedTab == 0) {
                 ExtendedFloatingActionButton(
                     onClick = { showCreateSetlistDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     text = { Text("Nuevo Setlist") }
                 )
             } else {
                 ExtendedFloatingActionButton(
                     onClick = { showImportOptionsSheet = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     icon = { Icon(Icons.Default.LibraryAdd, contentDescription = null) },
                     text = { Text("Importar") }
                 )
