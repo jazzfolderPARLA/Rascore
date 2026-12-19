@@ -109,7 +109,7 @@ fun HomeScreen(
 
             if (selectedTab == 0) {
                 if (setlists.isEmpty()) {
-                    EmptyStateBox("Aún no tienes setlists.\nCrea uno con '+' o importa un .zip / carpeta.")
+                    EmptyStateBox("Aún no tienes setlists.\nCrea uno con '+' o importa un .zip / .html / carpeta.")
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -155,7 +155,7 @@ fun HomeScreen(
                 )
 
                 if (filteredSongs.isEmpty()) {
-                    EmptyStateBox("No hay canciones.\nPulsa 'Importar' para cargar .musicxml, .mxl, carpetas o .zip.")
+                    EmptyStateBox("No hay canciones.\nPulsa 'Importar' para cargar .musicxml, .mxl, .html, carpetas o .zip.")
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -203,8 +203,8 @@ fun HomeScreen(
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Importar partituras o setlists", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 ListItem(
-                    headlineContent = { Text("Archivos (.musicxml, .xml, .mxl, .zip)") },
-                    supportingContent = { Text("Importa 1 o varios temas, o un setlist/colección en .zip") },
+                    headlineContent = { Text("Archivos (.musicxml, .xml, .mxl, .html, .zip)") },
+                    supportingContent = { Text("Importa temas o playlists de iReal (.html), MusicXML o .zip") },
                     leadingContent = { Icon(Icons.Default.AudioFile, contentDescription = null) },
                     modifier = Modifier.clickable { showImportOptionsSheet = false; onImportFilesClick() }
                 )
