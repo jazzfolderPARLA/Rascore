@@ -141,7 +141,12 @@ object IRealHtmlParser {
     )
 
     private fun parseProgressionToBars(raw: String): List<IRealBar> {
-        val norm = raw.replace("LZ", "|")
+        // Descomprimir tokens internos de iReal Pro antes de dividir compases
+        val norm = raw
+            .replace("XyQ", "   ")
+            .replace("Kcl", "| x ")
+            .replace("LZ", "|")
+
         val bars = mutableListOf<IRealBar>()
         var cur = IRealBar()
         var hasOpenContent = false
@@ -242,7 +247,8 @@ object IRealHtmlParser {
         while (idx < rawJoined.length) {
             val c = rawJoined[idx]
             when {
-                c == ' ' || c == 'X' || c == 'y' || c == 'l' || c == 's' || c == 'U' || c == 'K' || c == 'W' || c == 'f' -> idx++
+                c == ' ' || c == ',' || c == 'X' || c == 'y' || c == 'l' || c == 's' ||
+                    c == 'U' || c == 'K' || c == 'W' || c == 'f' -> idx++
                 c == '*' && idx + 1 < rawJoined.length -> {
                     bar.rehearsal = rawJoined[idx + 1].toString()
                     idx += 2
@@ -298,9 +304,9 @@ object IRealHtmlParser {
                     idx++
                     while (idx < rawJoined.length) {
                         val nc = rawJoined[idx]
-                        if (nc == ' ' || nc == 'X' || nc == 'y' || nc == 'l' || nc == 's' ||
+                        if (nc == ' ' || nc == ',' || nc == 'X' || nc == 'y' ||
                             nc == 'U' || nc == 'K' || nc == 'W' || nc == 'Q' || nc == 'S' ||
-                            nc == '*' || nc == 'N' || nc == 'T' || nc == 'p' || nc == 'n' ||
+                            nc == '*' || nc == 'N' || nc == 'T' || nc == 'p' ||
                             nc == 'x' || nc == 'r' || nc == '(' || nc == 'f'
                         ) break
                         if (nc in 'A'..'G' && sb.lastOrNull() != '/') break
@@ -449,78 +455,4 @@ object IRealHtmlParser {
         val main = parts[0]
         val bass = parts.getOrNull(1)
         val rootMatch = Regex("^([A-G])([#b]?)(.*)$").find(main) ?: return null
-        val rootStep = rootMatch.groupValues[1]
-        val rootAlter = when (rootMatch.groupValues[2]) {
-            "#" -> 1; "b" -> -1; else -> 0
-        }
-        val rawQual = rootMatch.groupValues[3]
-        val qualNorm = normalizeIRealQuality(rawQual)
-
-        val sb = StringBuilder()
-        sb.append("""      <harmony print-frame="no">""").append('\n')
-        sb.append("""        <root><root-step>$rootStep</root-step>""")
-        if (rootAlter != 0) sb.append("""<root-alter>$rootAlter</root-alter>""")
-        sb.append("""</root>""").append('\n')
-        sb.append("""        <kind text="${escapeXml(qualNorm)}">other</kind>""").append('\n')
-
-        if (!bass.isNullOrBlank()) {
-            val bMatch = Regex("^([A-G])([#b]?)$").find(bass.trim())
-            if (bMatch != null) {
-                val bStep = bMatch.groupValues[1]
-                val bAlter = when (bMatch.groupValues[2]) {
-                    "#" -> 1; "b" -> -1; else -> 0
-                }
-                sb.append("""        <bass><bass-step>$bStep</bass-step>""")
-                if (bAlter != 0) sb.append("""<bass-alter>$bAlter</bass-alter>""")
-                sb.append("""</bass>""").append('\n')
-            }
-        }
-        sb.append("""      </harmony>""").append('\n')
-        return sb.toString()
-    }
-
-    private fun normalizeIRealQuality(q: String): String = when (q) {
-        "^", "^7" -> "Δ"
-        "^9" -> "Δ9"
-        "^13" -> "Δ13"
-        "h", "h7" -> "ø"
-        "o" -> "o"
-        "o7" -> "o7"
-        "sus" -> "sus4"
-        else -> q.replace("^", "Δ").replace("h", "ø")
-    }
-
-    private fun percentDecode(input: String): String {
-        val out = ByteArrayOutputStream(input.length)
-        var i = 0
-        while (i < input.length) {
-            val c = input[i]
-            if (c == '%' && i + 2 < input.length) {
-                val hex = input.substring(i + 1, i + 3).toIntOrNull(16)
-                if (hex != null) {
-                    out.write(hex)
-                    i += 3
-                    continue
-                }
-            }
-            out.write(c.toString().toByteArray(Charsets.UTF_8))
-            i++
-        }
-        return out.toByteArray().toString(Charsets.UTF_8)
-    }
-
-    private fun unescapeHtml(s: String): String = s
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-
-    private fun escapeXml(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-}
+       
