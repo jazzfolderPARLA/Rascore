@@ -222,11 +222,32 @@ object PdfExporter {
         val dotY2 = barTop + barH * 0.62f
 
         val timeSig = if (isFirstCol) null else m.timeSignatureChange
+        var tsPreOffset = 0f
+        if (timeSig != null) {
+            val tsStartX = x + (if (prevHasRepeatEnd) 3.5f else 2f)
+            val maxTsW = 20f
+            val tsW = ChordRenderer.measureTimeSignatureWidth(timeSig.first, timeSig.second, barH, chordTf, maxTsW)
+            ChordRenderer.drawTimeSignature(
+                canvas = canvas,
+                beats = timeSig.first,
+                beatType = timeSig.second,
+                centerX = tsStartX + tsW / 2f,
+                barTop = barTop,
+                barBot = barBot,
+                chordTypeface = chordTf,
+                color = Color.BLACK,
+                maxWidth = maxTsW
+            )
+            tsPreOffset = (tsStartX - x) + tsW + 2.5f
+        }
+
         val leftBarX = when {
+            tsPreOffset > 0f -> x + tsPreOffset
             prevHasRepeatEnd -> x + 2.5f
             isFirstCol -> x + 0.8f
             else -> x + 0.5f
         }
+        var leftBarExtent = if (tsPreOffset > 0f) tsPreOffset else 2.5f
         when {
             m.repeatStart -> {
                 canvas.drawRect(leftBarX, barTop, leftBarX + thickW, barBot, fillP)
@@ -236,12 +257,17 @@ object PdfExporter {
                 canvas.drawLine(thinX, barTop, thinX, barBot, lineP)
                 canvas.drawCircle(thinX + 5.4f, dotY1, dotR, fillP)
                 canvas.drawCircle(thinX + 5.4f, dotY2, dotR, fillP)
+                leftBarExtent = (thinX - x) + 9f
             }
             m.doubleBarStart -> {
                 canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP)
                 canvas.drawLine(leftBarX + 3.5f, barTop, leftBarX + 3.5f, barBot, lineP)
+                leftBarExtent = (leftBarX - x) + 6f
             }
-            isFirstCol -> canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP)
+            isFirstCol -> {
+                canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP)
+                leftBarExtent = (leftBarX - x) + 2.5f
+            }
         }
 
         val rightEdge = if (isLastCol) x + w - 1f else x + w
@@ -325,29 +351,6 @@ object PdfExporter {
             }
         }
 
-        val leftBarExtent = when {
-            m.repeatStart -> (leftBarX - x) + thickW + thinGap + 9f
-            m.doubleBarStart -> (leftBarX - x) + 6f
-            else -> 2.5f
-        }
-        var tsReserveEnd = leftBarExtent
-        if (timeSig != null) {
-            val tsStartX = x + leftBarExtent + 2.5f
-            val tsW = ChordRenderer.measureTimeSignatureWidth(timeSig.first, timeSig.second, barH, chordTf, 22f)
-            ChordRenderer.drawTimeSignature(
-                canvas = canvas,
-                beats = timeSig.first,
-                beatType = timeSig.second,
-                centerX = tsStartX + tsW / 2f,
-                barTop = barTop,
-                barBot = barBot,
-                chordTypeface = chordTf,
-                color = Color.BLACK,
-                maxWidth = 22f
-            )
-            tsReserveEnd = (tsStartX - x) + tsW + 3f
-        }
-
         val slashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 2.3f; strokeCap = Paint.Cap.ROUND }
         when (m.repeatMode) {
             MeasureRepeatMode.ONE_BAR -> {
@@ -369,7 +372,7 @@ object PdfExporter {
             MeasureRepeatMode.TWO_BAR_FIRST -> {}
             MeasureRepeatMode.NONE -> {
                 val chords = m.chords.map { ChordTransposer.transposeSymbol(it.chord, shift, targetFifths) }
-                val leftPad = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 6f else 4f) + 2f
+                val leftPad = maxOf(leftBarExtent, if (prevHasRepeatEnd) 6f else 4f) + 2f
                 val rightPad = when {
                     m.repeatEnd -> 17f
                     m.finalBarEnd -> 9f
@@ -463,12 +466,4 @@ object PdfExporter {
     private fun buildRows(measures: List<ParsedMeasure>): List<List<ParsedMeasure>> {
         val rows = mutableListOf<List<ParsedMeasure>>()
         var current = mutableListOf<ParsedMeasure>()
-        for (m in measures) {
-            if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
-            current.add(m)
-            if (current.size == 4) { rows.add(current); current = mutableListOf() }
-        }
-        if (current.isNotEmpty()) rows.add(current)
-        return rows
-    }
-}
+  
