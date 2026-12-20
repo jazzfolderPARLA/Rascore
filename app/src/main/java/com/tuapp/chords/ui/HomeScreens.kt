@@ -115,13 +115,13 @@ fun HomeScreen(
         },
         floatingActionButton = {
             if (selectedTab == 0) {
-                ExtendedFloatingActionButton(
+                FloatingActionButton(
                     onClick = { showCreateSetlistDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("Nuevo Setlist") }
-                )
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Nuevo Setlist")
+                }
             } else {
                 FloatingActionButton(
                     onClick = { showBibliotecaPlusSheet = true },
@@ -382,111 +382,4 @@ private fun NewBlankSongDialog(
     var selectedTs by remember { mutableStateOf(4 to 4) }
     var measureCount by remember { mutableIntStateOf(16) }
 
-    val timeOptions = listOf(4 to 4, 3 to 4, 2 to 4, 6 to 8, 12 to 8)
-    val countOptions = listOf(8, 12, 16, 24, 32)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nueva partitura") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Título") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = composer, onValueChange = { composer = it }, label = { Text("Compositor (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = style, onValueChange = { style = it }, label = { Text("Estilo") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = bpmText, onValueChange = { bpmText = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("BPM") }, singleLine = true, modifier = Modifier.width(90.dp))
-                }
-                Text("Compás", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    timeOptions.forEach { ts ->
-                        FilterChip(
-                            selected = selectedTs == ts,
-                            onClick = { selectedTs = ts },
-                            label = { Text("${ts.first}/${ts.second}") }
-                        )
-                    }
-                }
-                Text("Compases iniciales", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    countOptions.forEach { cnt ->
-                        FilterChip(
-                            selected = measureCount == cnt,
-                            onClick = { measureCount = cnt },
-                            label = { Text("$cnt") }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    val bpm = bpmText.toIntOrNull()?.takeIf { it in 30..320 }
-                    onCreate(title.trim(), composer.trim(), style.trim(), bpm, selectedTs.first, selectedTs.second, measureCount)
-                }
-            ) { Text("Crear") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
-    )
-}
-
-private fun buildBlankSongXml(
-    title: String,
-    composer: String,
-    style: String,
-    bpm: Int?,
-    beats: Int,
-    beatType: Int,
-    measureCount: Int
-): String {
-    val sb = StringBuilder()
-    val div = 768
-    val dur = (beats * div * 4) / beatType.coerceAtLeast(1)
-    sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
-    sb.append("""<score-partwise version="3.1">""").append('\n')
-    sb.append("""  <work><work-title>${escapeXmlText(title)}</work-title></work>""").append('\n')
-    sb.append("""  <identification>""").append('\n')
-    if (composer.isNotBlank()) sb.append("""    <creator type="composer">${escapeXmlText(composer)}</creator>""").append('\n')
-    if (style.isNotBlank()) sb.append("""    <creator type="lyricist">${escapeXmlText(style)}</creator>""").append('\n')
-    sb.append("""    <encoding><software>iReal Pro</software></encoding>""").append('\n')
-    sb.append("""  </identification>""").append('\n')
-    sb.append("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""").append('\n')
-    sb.append("""  <part id="P1">""").append('\n')
-
-    for (i in 1..measureCount) {
-        sb.append("""    <measure number="$i">""").append('\n')
-        if (i == 1) {
-            sb.append("""      <attributes><divisions>$div</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>$beats</beats><beat-type>$beatType</beat-type></time></attributes>""").append('\n')
-            if (bpm != null) {
-                sb.append("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$bpm</per-minute></metronome></direction-type><sound tempo="$bpm"/></direction>""").append('\n')
-            }
-            sb.append("""      <barline location="left"><bar-style>light-light</bar-style></barline>""").append('\n')
-        }
-        if (i == measureCount) {
-            sb.append("""      <barline location="right"><bar-style>light-heavy</bar-style></barline>""").append('\n')
-        }
-        sb.append("""      <note><rest/><duration>$dur</duration></note>""").append('\n')
-        sb.append("""    </measure>""").append('\n')
-    }
-    sb.append("""  </part>""").append('\n')
-    sb.append("""</score-partwise>""").append('\n')
-    return sb.toString()
-}
-
-private fun escapeXmlText(s: String): String = s
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-    .replace("'", "&apos;")
-
-@Composable
-fun EmptyStateBox(message: String) {
-    Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(text = message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
+    val timeOption
