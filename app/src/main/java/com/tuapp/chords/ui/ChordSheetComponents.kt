@@ -94,11 +94,35 @@ fun MeasureCell(
             val dotY1 = topY + barH * 0.38f
             val dotY2 = topY + barH * 0.62f
 
+            // Si hay cambio de métrica en mitad de línea, se dibuja ANTES de la doble barra || / {:
+            var tsPreWidth = 0f
+            if (shownTimeSig != null) {
+                val tsStartX = if (prevHasRepeatEnd) 4.dp.toPx() else 2.dp.toPx()
+                val maxTsW = 22.dp.toPx()
+                val tsW = ChordRenderer.measureTimeSignatureWidth(shownTimeSig.first, shownTimeSig.second, barH, chordTypeface, maxTsW)
+                drawIntoCanvas { canvas ->
+                    ChordRenderer.drawTimeSignature(
+                        canvas = canvas.nativeCanvas,
+                        beats = shownTimeSig.first,
+                        beatType = shownTimeSig.second,
+                        centerX = tsStartX + tsW / 2f,
+                        barTop = topY,
+                        barBot = bottomY,
+                        chordTypeface = chordTypeface,
+                        color = chartInk.toArgb(),
+                        maxWidth = maxTsW
+                    )
+                }
+                tsPreWidth = tsStartX + tsW + 3.dp.toPx()
+            }
+
             val leftBarX = when {
+                tsPreWidth > 0f -> tsPreWidth
                 prevHasRepeatEnd -> 3.dp.toPx()
                 isFirstColumn -> 1.dp.toPx()
                 else -> 0.5.dp.toPx()
             }
+            var leftBarEndX = if (tsPreWidth > 0f) tsPreWidth else 3.dp.toPx()
             when {
                 measure.repeatStart -> {
                     drawRect(barColor, topLeft = Offset(leftBarX, topY), size = Size(thickW, barH))
@@ -108,12 +132,17 @@ fun MeasureCell(
                     drawLine(barColor, Offset(thinX, topY), Offset(thinX, bottomY), strokeWidth = thinW)
                     drawCircle(barColor, radius = dotR, center = Offset(thinX + 5.8.dp.toPx(), dotY1))
                     drawCircle(barColor, radius = dotR, center = Offset(thinX + 5.8.dp.toPx(), dotY2))
+                    leftBarEndX = thinX + 10.dp.toPx()
                 }
                 measure.doubleBarStart -> {
                     drawLine(barColor, Offset(leftBarX, topY), Offset(leftBarX, bottomY), strokeWidth = thinW)
                     drawLine(barColor, Offset(leftBarX + 4.dp.toPx(), topY), Offset(leftBarX + 4.dp.toPx(), bottomY), strokeWidth = thinW)
+                    leftBarEndX = leftBarX + 7.dp.toPx()
                 }
-                isFirstColumn -> drawLine(barColor, Offset(leftBarX, topY), Offset(leftBarX, bottomY), strokeWidth = thinW)
+                isFirstColumn -> {
+                    drawLine(barColor, Offset(leftBarX, topY), Offset(leftBarX, bottomY), strokeWidth = thinW)
+                    leftBarEndX = leftBarX + 3.dp.toPx()
+                }
             }
 
             val rightEdge = if (isLastColumn) size.width - 1.5.dp.toPx() else size.width
@@ -180,32 +209,6 @@ fun MeasureCell(
                 }
             }
 
-            val leftBarExtent = when {
-                measure.repeatStart -> leftBarX + thickW + thinGap + 10.dp.toPx()
-                measure.doubleBarStart -> leftBarX + 7.dp.toPx()
-                else -> 3.dp.toPx()
-            }
-            var tsReserveEnd = leftBarExtent
-            if (shownTimeSig != null) {
-                drawIntoCanvas { canvas ->
-                    val tsStartX = leftBarExtent + 3.dp.toPx()
-                    val maxTsW = 24.dp.toPx()
-                    val tsW = ChordRenderer.measureTimeSignatureWidth(shownTimeSig.first, shownTimeSig.second, barH, chordTypeface, maxTsW)
-                    ChordRenderer.drawTimeSignature(
-                        canvas = canvas.nativeCanvas,
-                        beats = shownTimeSig.first,
-                        beatType = shownTimeSig.second,
-                        centerX = tsStartX + tsW / 2f,
-                        barTop = topY,
-                        barBot = bottomY,
-                        chordTypeface = chordTypeface,
-                        color = chartInk.toArgb(),
-                        maxWidth = maxTsW
-                    )
-                    tsReserveEnd = tsStartX + tsW + 3.5.dp.toPx()
-                }
-            }
-
             val slashW = 2.7.dp.toPx()
             val repDotR = 2.7.dp.toPx()
             val repReach = (barH * 0.16f).coerceIn(6.5.dp.toPx(), 10.5.dp.toPx())
@@ -232,7 +235,7 @@ fun MeasureCell(
                 }
                 MeasureRepeatMode.TWO_BAR_FIRST -> {}
                 MeasureRepeatMode.NONE -> {
-                    val innerLeft = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 7.dp.toPx() else 4.dp.toPx()) + 2.dp.toPx()
+                    val innerLeft = maxOf(leftBarEndX, if (prevHasRepeatEnd) 7.dp.toPx() else 4.dp.toPx()) + 2.dp.toPx()
                     val rightReserve = when {
                         measure.repeatEnd -> 19.dp.toPx()
                         measure.finalBarEnd -> 10.dp.toPx()
