@@ -101,7 +101,6 @@ fun ChordSheetScreen(
     var isEditMode by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    // Estado del metrónomo
     var metPlaying by remember { mutableStateOf(false) }
     val metBpmState = remember(song.title) { mutableIntStateOf((song.tempo ?: 120).coerceIn(30, 280)) }
     val metBeatsState = remember(song.title) { mutableIntStateOf(song.beatsPerMeasure.coerceIn(1, 7)) }
@@ -123,6 +122,13 @@ fun ChordSheetScreen(
 
     val keyList = if (song.isMinor) MinorKeys else MajorKeys
     val originalKey = remember(song) { keyList.minByOrNull { abs(it.fifths - song.originalFifths) } ?: keyList.first() }
+    val displayOriginalKey = remember(originalKey, settings.instrument, song.isMinor) {
+        val semi = ((originalKey.semitoneFromC + settings.instrument.semitones) % 12 + 12) % 12
+        val f = applyInstrumentFifths(originalKey.fifths, settings.instrument)
+        keyList.firstOrNull { it.semitoneFromC == semi && it.fifths == f }
+            ?: keyList.firstOrNull { it.semitoneFromC == semi }
+            ?: originalKey
+    }
     val currentKeyLabel = remember(effectiveFifths, effectiveShift, song.isMinor) {
         val targetSemi = ((originalKey.semitoneFromC + effectiveShift) % 12 + 12) % 12
         keyList.firstOrNull { it.semitoneFromC == targetSemi && it.fifths == effectiveFifths }?.label
@@ -136,12 +142,9 @@ fun ChordSheetScreen(
     val defaultSlots = song.beatsPerMeasure.coerceIn(2, 12)
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(chartBg)
-            .pointerInput(isEditMode) {
-                detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar })
-            }
+        modifier = Modifier.fillMaxSize().background(chartBg).pointerInput(isEditMode) {
+            detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar })
+        }
     ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 3.dp, vertical = 2.dp)
@@ -265,11 +268,11 @@ fun ChordSheetScreen(
                     Text(song.title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     TextButton(onClick = { showTransposeSheet = true }, contentPadding = PaddingValues(horizontal = 6.dp), colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("\uE262", fontFamily = BravuraFontFamily, fontSize = 12.sp, lineHeight = 11.sp, color = Color.White)
-                            Text("\uE260", fontFamily = BravuraFontFamily, fontSize = 12.sp, lineHeight = 11.sp, color = Color.White)
+                            Text("\uE262", fontFamily = BravuraFontFamily, fontSize = 17.sp, lineHeight = 14.sp, color = Color.White)
+                            Text("\uE260", fontFamily = BravuraFontFamily, fontSize = 17.sp, lineHeight = 14.sp, color = Color.White)
                         }
                         Spacer(Modifier.width(4.dp))
-                        Text(currentKeyLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(currentKeyLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     IconButton(onClick = { showMetronomeSheet = true }) {
                         MetronomeIcon(color = if (metPlaying) Color(0xFFFFEE58) else Color.White)
@@ -299,13 +302,8 @@ fun ChordSheetScreen(
 
     if (showMetronomeSheet) {
         MetronomeSheet(
-            isPlaying = metPlaying,
-            bpm = metBpmState.intValue,
-            beatsPerCycle = metBeatsState.intValue,
-            currentBeat = metCurrentBeat,
-            onTogglePlay = { metPlaying = !metPlaying },
-            onChangeBpm = { metBpmState.intValue = it },
-            onChangeBeats = { metBeatsState.intValue = it },
+            isPlaying = metPlaying, bpm = metBpmState.intValue, beatsPerCycle = metBeatsState.intValue, currentBeat = metCurrentBeat,
+            onTogglePlay = { metPlaying = !metPlaying }, onChangeBpm = { metBpmState.intValue = it }, onChangeBeats = { metBeatsState.intValue = it },
             onDismiss = { showMetronomeSheet = false }
         )
     }
@@ -315,16 +313,13 @@ fun ChordSheetScreen(
             initialTitle = song.title, initialComposer = song.composer, initialStyle = song.style,
             initialTempo = song.tempo, initialBeatUnit = song.tempoBeatUnit, initialBeatDot = song.tempoBeatDot,
             onDismiss = { showMetadataDialog = false },
-            onSave = { t, c, s, bpm, unit, dot ->
-                showMetadataDialog = false
-                onSaveMetadata(t, c, s, bpm, unit, dot)
-            }
+            onSave = { t, c, s, bpm, unit, dot -> showMetadataDialog = false; onSaveMetadata(t, c, s, bpm, unit, dot) }
         )
     }
 
     if (showTransposeSheet) {
         TransposeBottomSheet(
-            keys = keyList, originalKey = originalKey, activeKeyLabel = currentKeyLabel,
+            keys = keyList, originalKey = displayOriginalKey, activeKeyLabel = currentKeyLabel,
             onSelectKey = { chosen ->
                 val targetConcertSemi = ((chosen.semitoneFromC - settings.instrument.semitones) % 12 + 12) % 12
                 val shift = ((targetConcertSemi - originalKey.semitoneFromC) % 12 + 12) % 12
@@ -354,10 +349,7 @@ fun ChordSheetScreen(
         AnnotationPickerSheet(
             measureNumber = measureNum, initialSlotIndex = slotIdx, currentSlotCount = currentSlots,
             annotationsInMeasure = annotationsByMeasure[measureNum].orEmpty(),
-            onSaveAll = { newCount, items ->
-                onSaveMeasureAnnotations(measureNum, newCount, items)
-                editingSlot = null
-            },
+            onSaveAll = { newCount, items -> onSaveMeasureAnnotations(measureNum, newCount, items); editingSlot = null },
             onDismiss = { editingSlot = null }
         )
     }
