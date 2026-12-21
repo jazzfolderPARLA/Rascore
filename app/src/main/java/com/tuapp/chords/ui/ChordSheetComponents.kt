@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,18 +33,20 @@ import com.tuapp.chords.parser.ChordTransposer
 import com.tuapp.chords.parser.EndingSpanRole
 import com.tuapp.chords.parser.MeasureRepeatMode
 import com.tuapp.chords.parser.ParsedMeasure
+import kotlin.math.roundToInt
 
 @Composable
 fun MeasureCell(
     measure: ParsedMeasure, isFirstColumn: Boolean, isLastColumn: Boolean, prevHasRepeatEnd: Boolean,
     hideTimeSigInside: Boolean, nextHasLeftBar: Boolean, slotCount: Int,
+    editBeatSlots: Int = 4, selectedBeatSlot: Int? = null,
     reserveTopSpace: Boolean, reserveAnnSpace: Boolean, reserveBottomSpace: Boolean,
     barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, plainTopDp: Dp = 4.dp,
     bottomBandDp: Dp = 17.dp, plainBottomDp: Dp = 2.dp,
     transposeSemitones: Int, targetFifths: Int, annotations: List<MeasureAnnotationEntity>,
     isEditMode: Boolean, chordFont: FontFamily, chordTypeface: Typeface, bravuraTypeface: Typeface,
     chartBg: Color, chartInk: Color, chartMuted: Color, accentColor: Color,
-    onSlotClick: (Int) -> Unit, modifier: Modifier = Modifier
+    onSlotClick: (Int) -> Unit, onBeatCellClick: (Int) -> Unit = {}, modifier: Modifier = Modifier
 ) {
     val transposedChords = remember(measure.chords, transposeSemitones, targetFifths) {
         measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths) }
@@ -55,7 +58,8 @@ fun MeasureCell(
     val topBarOffsetDp = if (hasTopBand) topBandDp else plainTopDp
     val bottomPadDp = if (reserveBottomSpace) bottomBandDp else plainBottomDp
     val totalCellHeightDp = topBarOffsetDp + barHeightDp + bottomPadDp
-    val hasTopMarks = measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || !measure.staffText.isNullOrBlank()
+    val hasTopMarks = measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || measure.hasFermata || !measure.staffText.isNullOrBlank()
+    val hasEndingBracket = measure.endingRole != EndingSpanRole.NONE && measure.endingNumber != null
     val hasEndingLabel = (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) && !measure.endingNumber.isNullOrBlank()
 
     Box(modifier = cellModifier.height(totalCellHeightDp)) {
@@ -69,12 +73,7 @@ fun MeasureCell(
             val dotR = (barH * 0.048f).coerceIn(2.2.dp.toPx(), 3.3.dp.toPx())
             val dotY1 = topY + barH * 0.38f; val dotY2 = topY + barH * 0.62f
 
-            // Barra izquierda en su sitio exacto (nunca desplazada por la métrica)
-            val leftBarX = when {
-                prevHasRepeatEnd -> 3.dp.toPx()
-                isFirstColumn -> 1.dp.toPx()
-                else -> 0.5.dp.toPx()
-            }
+            val leftBarX = when { prevHasRepeatEnd -> 3.dp.toPx(); isFirstColumn -> 1.dp.toPx(); else -> 0.5.dp.toPx() }
             var leftBarEndX = 3.dp.toPx()
             when {
                 measure.repeatStart -> {
@@ -98,17 +97,13 @@ fun MeasureCell(
                 }
             }
 
-            // Cambio de compás siempre a la derecha de la doble barra || / {:
             var tsReserveEnd = leftBarEndX
             if (shownTimeSig != null) {
                 val tsStartX = leftBarEndX + 2.5.dp.toPx()
                 val maxTsW = 22.dp.toPx()
                 val tsW = ChordRenderer.measureTimeSignatureWidth(shownTimeSig.first, shownTimeSig.second, barH, chordTypeface, maxTsW)
                 drawIntoCanvas { canvas ->
-                    ChordRenderer.drawTimeSignature(
-                        canvas.nativeCanvas, shownTimeSig.first, shownTimeSig.second,
-                        tsStartX + tsW / 2f, topY, bottomY, chordTypeface, chartInk.toArgb(), maxTsW
-                    )
+                    ChordRenderer.drawTimeSignature(canvas.nativeCanvas, shownTimeSig.first, shownTimeSig.second, tsStartX + tsW / 2f, topY, bottomY, chordTypeface, chartInk.toArgb(), maxTsW)
                 }
                 tsReserveEnd = tsStartX + tsW + 3.dp.toPx()
             }
@@ -141,12 +136,12 @@ fun MeasureCell(
                     ChordRenderer.drawTopStrip(
                         canvas.nativeCanvas, measure.rehearsalMark, measure.hasSegno, measure.hasCoda, measure.staffText,
                         1.5.dp.toPx(), size.width - 2.dp.toPx(), (topY - topBandDp.toPx()).coerceAtLeast(0f), topY - 1.dp.toPx(),
-                        chordTypeface, bravuraTypeface, chartInk.toArgb(), chartBg.toArgb(), accentColor.toArgb()
+                        chordTypeface, bravuraTypeface, chartInk.toArgb(), chartBg.toArgb(), accentColor.toArgb(), measure.hasFermata
                     )
                 }
             }
 
-            if (measure.endingRole != EndingSpanRole.NONE && !measure.endingNumber.isNullOrBlank()) {
+            if (hasEndingBracket) {
                 val bStartX = when {
                     measure.endingRole == EndingSpanRole.MIDDLE || measure.endingRole == EndingSpanRole.STOP -> 0f
                     prevHasRepeatEnd -> 4.dp.toPx(); isFirstColumn -> 1.dp.toPx(); else -> 2.dp.toPx()
@@ -185,7 +180,19 @@ fun MeasureCell(
                     val innerRight = size.width - rightReserve
                     drawIntoCanvas { canvas ->
                         val nc = canvas.nativeCanvas
-                        if (transposedChords.isEmpty()) {
+                        if (isEditMode) {
+                            val cellCount = editBeatSlots.coerceAtLeast(1)
+                            val slotW = ((innerRight - innerLeft).coerceAtLeast(8f)) / cellCount
+                            measure.chords.forEachIndexed { idx, tc ->
+                                val sIdx = (tc.beatPosition - 1f).roundToInt().coerceIn(0, cellCount - 1)
+                                val sym = transposedChords.getOrNull(idx) ?: return@forEachIndexed
+                                val sl = innerLeft + sIdx * slotW
+                                ChordRenderer.drawMeasureChords(
+                                    nc, listOf(sym), sl + 1.dp.toPx(), sl + slotW - 1.dp.toPx(),
+                                    midY, barH, chordTypeface, bravuraTypeface, chartInk.toArgb(), hasEndingLabel
+                                )
+                            }
+                        } else if (transposedChords.isEmpty()) {
                             val ncPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 typeface = chordTypeface; textSize = (barH * 0.36f).coerceAtLeast(13.sp.toPx())
                                 color = chartMuted.toArgb(); textAlign = Paint.Align.CENTER
@@ -247,6 +254,24 @@ fun MeasureCell(
             }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (isEditMode) {
+                    val cells = editBeatSlots.coerceAtLeast(1)
+                    Row(Modifier.fillMaxSize().padding(vertical = 2.dp)) {
+                        for (slot in 0 until cells) {
+                            val isSel = selectedBeatSlot == slot
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 0.5.dp)
+                                    .background(if (isSel) Color(0xFFE66000).copy(alpha = 0.28f) else Color.Transparent, RoundedCornerShape(3.dp))
+                                    .border(
+                                        width = if (isSel) 1.5.dp else 0.5.dp,
+                                        color = if (isSel) Color(0xFFE66000) else chartInk.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(3.dp)
+                                    )
+                                    .clickable { onBeatCellClick(slot) }
+                            )
+                        }
+                    }
+                }
                 if (hasEndingLabel) {
                     Text(
                         "${measure.endingNumber}.", color = chartInk, fontFamily = chordFont,
