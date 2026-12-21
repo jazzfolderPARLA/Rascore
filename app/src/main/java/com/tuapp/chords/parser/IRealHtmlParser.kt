@@ -2,10 +2,7 @@ package com.tuapp.chords.parser
 
 import java.io.ByteArrayOutputStream
 
-data class IRealHtmlBundle(
-    val playlistName: String?,
-    val songs: List<Pair<ParsedSong, String>>
-)
+data class IRealHtmlBundle(val playlistName: String?, val songs: List<Pair<ParsedSong, String>>)
 
 object IRealHtmlParser {
 
@@ -25,28 +22,21 @@ object IRealHtmlParser {
     fun parseHtmlBytes(rawBytes: ByteArray, fileName: String): IRealHtmlBundle {
         val text = rawBytes.decodeToString()
         val fallbackName = fileName.substringBeforeLast(".").ifBlank { "iReal Import" }
-        val pageTitle = htmlTitleRegex.find(text)?.groupValues?.get(1)
-            ?.let(::unescapeHtml)?.trim()
-            ?.takeIf { it.isNotBlank() && !it.equals("iReal Pro", ignoreCase = true) && !it.equals("iReal Book", ignoreCase = true) }
-
+        val pageTitle = htmlTitleRegex.find(text)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("iReal Pro", true) && !it.equals("iReal Book", true) }
         val links = hrefRegex.findAll(text).map { unescapeHtml(it.groupValues[1]) }.toList()
             .ifEmpty { rawUriRegex.findAll(text).map { unescapeHtml(it.groupValues[1]) }.toList() }
 
         var detectedPlaylistName: String? = pageTitle
         val xmlSongs = mutableListOf<Pair<ParsedSong, String>>()
-
         for (rawLink in links) {
-            val isLegacy = rawLink.startsWith("irealbook://", ignoreCase = true)
-            val payload = rawLink.substringAfter("://")
-            val chunks = payload.split("===")
-            for (chunk in chunks) {
+            val isLegacy = rawLink.startsWith("irealbook://", true)
+            for (chunk in rawLink.substringAfter("://").split("===")) {
                 val decoded = percentDecode(chunk)
                 val fields = decoded.split("=")
                 if (fields.size < 6) {
-                    val candidate = decoded.trim()
-                    if (candidate.isNotBlank() && detectedPlaylistName == null && !candidate.startsWith("1r34LbKcu7")) {
-                        detectedPlaylistName = candidate
-                    }
+                    val cand = decoded.trim()
+                    if (cand.isNotBlank() && detectedPlaylistName == null && !cand.startsWith("1r34LbKcu7")) detectedPlaylistName = cand
                     continue
                 }
                 val xml = convertSongFieldsToMusicXml(fields, isLegacy) ?: continue
@@ -54,49 +44,31 @@ object IRealHtmlParser {
                 xmlSongs.add(parsed to xml)
             }
         }
-
-        return IRealHtmlBundle(
-            playlistName = detectedPlaylistName ?: fallbackName,
-            songs = xmlSongs
-        )
+        return IRealHtmlBundle(detectedPlaylistName ?: fallbackName, xmlSongs)
     }
 
     private fun convertSongFieldsToMusicXml(fields: List<String>, isLegacy: Boolean): String? {
         val title = fields.getOrNull(0)?.trim()?.ifBlank { "Sin título" } ?: return null
         val composer = fields.getOrNull(1)?.trim().orEmpty()
-
-        val style: String
-        val keyRaw: String
-        val rawProgression: String
-        val bpm: Int?
-
-        if (isLegacy || (fields.size >= 6 && fields.getOrNull(2)?.isNotBlank() == true && !fields.getOrNull(6).orEmpty().startsWith("1r34LbKcu7"))) {
+        val style: String; val keyRaw: String; val rawProg: String; val bpm: Int?
+        if (isLegacy || (fields.size >= 6 && !fields.getOrNull(2).isNullOrBlank() && !fields.getOrNull(6).orEmpty().startsWith("1r34LbKcu7"))) {
             style = fields.getOrNull(2)?.trim().orEmpty()
             keyRaw = fields.getOrNull(3)?.trim().orEmpty()
-            rawProgression = fields.getOrNull(5).orEmpty()
+            rawProg = fields.getOrNull(5).orEmpty()
             bpm = fields.getOrNull(7)?.trim()?.toIntOrNull()?.takeIf { it in 30..320 }
         } else {
-            val catStyle = fields.getOrNull(3)?.trim().orEmpty()
-            val grooveStyle = fields.getOrNull(7)?.trim().orEmpty()
-            style = catStyle.ifBlank { grooveStyle }
+            style = fields.getOrNull(3)?.trim().orEmpty().ifBlank { fields.getOrNull(7)?.trim().orEmpty() }
             keyRaw = fields.getOrNull(4)?.trim().orEmpty()
-            val progField = fields.getOrNull(6).orEmpty()
-            rawProgression = if (progField.startsWith("1r34LbKcu7")) {
-                unobfuscate(progField.removePrefix("1r34LbKcu7"))
-            } else {
-                progField
-            }
+            val prog = fields.getOrNull(6).orEmpty()
+            rawProg = if (prog.startsWith("1r34LbKcu7")) unobfuscate(prog.removePrefix("1r34LbKcu7")) else prog
             bpm = fields.getOrNull(8)?.trim()?.toIntOrNull()?.takeIf { it in 30..320 }
         }
-
-        if (rawProgression.isBlank()) return null
-
+        if (rawProg.isBlank()) return null
         val isMinor = keyRaw.endsWith("-") || keyRaw.endsWith("m")
         val fifths = keyFifthsMap[keyRaw] ?: keyFifthsMap[keyRaw.replace("m", "-")] ?: 0
-        val measures = parseProgressionToBars(rawProgression)
-        if (measures.isEmpty()) return null
-
-        return buildMusicXml(title, composer, style, fifths, isMinor, bpm, measures)
+        val bars = parseProgressionToBars(rawProg)
+        if (bars.isEmpty()) return null
+        return buildMusicXml(title, composer, style, fifths, isMinor, bpm, bars)
     }
 
     private fun unobfuscate(s: String): String {
@@ -106,212 +78,103 @@ object IRealHtmlParser {
         while (i + 50 <= s.length) {
             val block = s.substring(i, i + 50).toCharArray()
             val copy = block.copyOf()
-            for (k in 0..4) {
-                block[k] = copy[49 - k]
-                block[45 + k] = copy[4 - k]
-            }
-            for (k in 0..13) {
-                block[10 + k] = copy[39 - k]
-                block[26 + k] = copy[23 - k]
-            }
-            out.append(block)
-            i += 50
+            for (k in 0..4) { block[k] = copy[49 - k]; block[45 + k] = copy[4 - k] }
+            for (k in 0..13) { block[10 + k] = copy[39 - k]; block[26 + k] = copy[23 - k] }
+            out.append(block); i += 50
         }
         if (i < s.length) out.append(s.substring(i))
         return out.toString()
     }
 
     private data class IRealBar(
-        var tokens: MutableList<String> = mutableListOf(),
-        var repeatStart: Boolean = false,
-        var repeatEnd: Boolean = false,
-        var doubleBarStart: Boolean = false,
-        var doubleBarEnd: Boolean = false,
-        var finalBarEnd: Boolean = false,
-        var newSystem: Boolean = false,
-        var timeSig: Pair<Int, Int>? = null,
-        var rehearsal: String? = null,
-        var ending: String? = null,
-        var hasSegno: Boolean = false,
-        var hasCoda: Boolean = false,
-        var words: MutableList<String> = mutableListOf(),
-        var repeatOne: Boolean = false,
-        var repeatTwo: Boolean = false,
-        var chords: MutableList<String> = mutableListOf()
+        val tokens: MutableList<String> = mutableListOf(),
+        var repeatStart: Boolean = false, var repeatEnd: Boolean = false,
+        var doubleBarStart: Boolean = false, var doubleBarEnd: Boolean = false,
+        var finalBarEnd: Boolean = false, var newSystem: Boolean = false,
+        var timeSig: Pair<Int, Int>? = null, var rehearsal: String? = null,
+        var ending: String? = null, var hasSegno: Boolean = false, var hasCoda: Boolean = false,
+        val words: MutableList<String> = mutableListOf(),
+        var repeatOne: Boolean = false, var repeatTwo: Boolean = false,
+        val chords: MutableList<String> = mutableListOf()
     )
 
     private fun parseProgressionToBars(raw: String): List<IRealBar> {
-        // Descomprimir tokens internos de iReal Pro antes de dividir compases
-        val norm = raw
-            .replace("XyQ", "   ")
-            .replace("Kcl", "| x ")
-            .replace("LZ", "|")
-
+        val norm = raw.replace("XyQ", "   ").replace("Kcl", "| x ").replace("LZ", "|")
         val bars = mutableListOf<IRealBar>()
-        var cur = IRealBar()
-        var hasOpenContent = false
-
-        fun flushCurIfNeeded(force: Boolean = false) {
-            if (hasOpenContent || force) {
-                bars.add(cur)
-                cur = IRealBar()
-                hasOpenContent = false
+        var cur = IRealBar(); var hasOpen = false
+        val tokBuf = StringBuilder()
+        fun flushTok() {
+            if (tokBuf.isNotEmpty()) {
+                val t = tokBuf.toString().trim(); tokBuf.clear()
+                if (t.isNotEmpty()) { cur.tokens.add(t); hasOpen = true }
             }
         }
-
-        val tokenBuf = StringBuilder()
-        fun flushToken() {
-            if (tokenBuf.isNotEmpty()) {
-                val tok = tokenBuf.toString().trim()
-                tokenBuf.clear()
-                if (tok.isNotEmpty()) {
-                    cur.tokens.add(tok)
-                    hasOpenContent = true
-                }
-            }
+        fun flushBar(force: Boolean = false) {
+            if (hasOpen || force) { bars.add(cur); cur = IRealBar(); hasOpen = false }
         }
-
         var i = 0
         while (i < norm.length) {
-            val ch = norm[i]
-            when {
-                ch == '<' -> {
-                    flushToken()
-                    val end = norm.indexOf('>', i + 1)
+            when (val ch = norm[i]) {
+                '<' -> {
+                    flushTok(); val end = norm.indexOf('>', i + 1)
                     if (end != -1) {
                         val txt = norm.substring(i + 1, end).trim()
-                        if (txt.isNotEmpty()) {
-                            cur.words.add(txt)
-                            hasOpenContent = true
-                        }
+                        if (txt.isNotEmpty()) { cur.words.add(txt); hasOpen = true }
                         i = end
                     }
                 }
-                ch == '|' -> {
-                    flushToken()
-                    flushCurIfNeeded(force = false)
-                }
-                ch == '{' -> {
-                    flushToken()
-                    flushCurIfNeeded(force = false)
-                    cur.repeatStart = true
-                    hasOpenContent = true
-                }
-                ch == '[' -> {
-                    flushToken()
-                    flushCurIfNeeded(force = false)
-                    cur.doubleBarStart = true
-                    hasOpenContent = true
-                }
-                ch == '}' -> {
-                    flushToken()
-                    cur.repeatEnd = true
-                    flushCurIfNeeded(force = true)
-                }
-                ch == ']' -> {
-                    flushToken()
-                    cur.doubleBarEnd = true
-                    flushCurIfNeeded(force = true)
-                }
-                ch == 'Z' -> {
-                    flushToken()
-                    cur.finalBarEnd = true
-                    flushCurIfNeeded(force = true)
-                }
-                ch == 'Y' -> {
-                    flushToken()
-                    cur.newSystem = true
-                }
-                ch == ' ' -> flushToken()
-                else -> tokenBuf.append(ch)
+                '|' -> { flushTok(); flushBar(false) }
+                '{' -> { flushTok(); flushBar(false); cur.repeatStart = true; hasOpen = true }
+                '[' -> { flushTok(); flushBar(false); cur.doubleBarStart = true; hasOpen = true }
+                '}' -> { flushTok(); cur.repeatEnd = true; flushBar(true) }
+                ']' -> { flushTok(); cur.doubleBarEnd = true; flushBar(true) }
+                'Z' -> { flushTok(); cur.finalBarEnd = true; flushBar(true) }
+                'Y' -> { flushTok(); cur.newSystem = true }
+                ' ' -> flushTok()
+                else -> tokBuf.append(ch)
             }
             i++
         }
-        flushToken()
-        if (hasOpenContent) bars.add(cur)
-
-        val result = mutableListOf<IRealBar>()
-        for (bar in bars) {
-            extractBarDirectives(bar)
-            val meaningful = bar.chords.isNotEmpty() || bar.repeatOne || bar.repeatTwo ||
-                bar.repeatStart || bar.repeatEnd || bar.doubleBarStart || bar.doubleBarEnd ||
-                bar.finalBarEnd || bar.ending != null || bar.rehearsal != null
-            if (meaningful) result.add(bar)
+        flushTok(); if (hasOpen) bars.add(cur)
+        return bars.filter { b ->
+            extractBarDirectives(b)
+            b.chords.isNotEmpty() || b.repeatOne || b.repeatTwo || b.repeatStart || b.repeatEnd ||
+                b.doubleBarStart || b.doubleBarEnd || b.finalBarEnd || b.ending != null || b.rehearsal != null
         }
-        return result
     }
 
     private fun extractBarDirectives(bar: IRealBar) {
-        val rawJoined = bar.tokens.joinToString(" ")
+        val s = bar.tokens.joinToString(" ")
         var idx = 0
-        while (idx < rawJoined.length) {
-            val c = rawJoined[idx]
+        while (idx < s.length) {
+            val c = s[idx]
             when {
                 c == ' ' || c == ',' || c == 'X' || c == 'y' || c == 'l' || c == 's' ||
                     c == 'U' || c == 'K' || c == 'W' || c == 'f' -> idx++
-                c == '*' && idx + 1 < rawJoined.length -> {
-                    bar.rehearsal = rawJoined[idx + 1].toString()
-                    idx += 2
-                }
-                c == 'T' && idx + 2 < rawJoined.length -> {
-                    val d1 = rawJoined[idx + 1]
-                    val d2 = rawJoined[idx + 2]
-                    if (d1 == '1' && d2 == '2') {
-                        bar.timeSig = 12 to 8
-                        idx += 3
-                    } else if (d1.isDigit() && d2.isDigit()) {
-                        bar.timeSig = d1.digitToInt() to d2.digitToInt()
-                        idx += 3
-                    } else {
-                        idx++
+                c == '*' && idx + 1 < s.length -> { bar.rehearsal = s[idx + 1].toString(); idx += 2 }
+                c == 'T' && idx + 2 < s.length -> {
+                    val d1 = s[idx + 1]; val d2 = s[idx + 2]
+                    when {
+                        d1 == '1' && d2 == '2' -> { bar.timeSig = 12 to 8; idx += 3 }
+                        d1.isDigit() && d2.isDigit() -> { bar.timeSig = d1.digitToInt() to d2.digitToInt(); idx += 3 }
+                        else -> idx++
                     }
                 }
-                c == 'N' && idx + 1 < rawJoined.length && rawJoined[idx + 1].isDigit() -> {
-                    bar.ending = rawJoined[idx + 1].toString()
-                    idx += 2
-                }
-                c == 'S' -> {
-                    bar.hasSegno = true
-                    idx++
-                }
-                c == 'Q' -> {
-                    bar.hasCoda = true
-                    idx++
-                }
-                c == 'x' -> {
-                    bar.repeatOne = true
-                    idx++
-                }
-                c == 'r' -> {
-                    bar.repeatTwo = true
-                    idx++
-                }
-                c == 'p' -> {
-                    bar.chords.add("/")
-                    idx++
-                }
-                c == 'n' -> {
-                    bar.chords.add("N.C.")
-                    idx++
-                }
-                c == '(' -> {
-                    val close = rawJoined.indexOf(')', idx + 1)
-                    idx = if (close != -1) close + 1 else idx + 1
-                }
+                c == 'N' && idx + 1 < s.length && s[idx + 1].isDigit() -> { bar.ending = s[idx + 1].toString(); idx += 2 }
+                c == 'S' -> { bar.hasSegno = true; idx++ }
+                c == 'Q' -> { bar.hasCoda = true; idx++ }
+                c == 'x' -> { bar.repeatOne = true; idx++ }
+                c == 'r' -> { bar.repeatTwo = true; idx++ }
+                c == 'p' -> { bar.chords.add("/"); idx++ }
+                c == 'n' -> { bar.chords.add("N.C."); idx++ }
+                c == '(' -> { val close = s.indexOf(')', idx + 1); idx = if (close != -1) close + 1 else idx + 1 }
                 c in 'A'..'G' -> {
-                    val sb = StringBuilder()
-                    sb.append(c)
-                    idx++
-                    while (idx < rawJoined.length) {
-                        val nc = rawJoined[idx]
-                        if (nc == ' ' || nc == ',' || nc == 'X' || nc == 'y' ||
-                            nc == 'U' || nc == 'K' || nc == 'W' || nc == 'Q' || nc == 'S' ||
-                            nc == '*' || nc == 'N' || nc == 'T' || nc == 'p' ||
-                            nc == 'x' || nc == 'r' || nc == '(' || nc == 'f'
-                        ) break
+                    val sb = StringBuilder().append(c); idx++
+                    while (idx < s.length) {
+                        val nc = s[idx]
+                        if (nc in " ,XyUKWQS*NTpxr(f") break
                         if (nc in 'A'..'G' && sb.lastOrNull() != '/') break
-                        sb.append(nc)
-                        idx++
+                        sb.append(nc); idx++
                     }
                     bar.chords.add(sb.toString())
                 }
@@ -321,30 +184,20 @@ object IRealHtmlParser {
     }
 
     private fun buildMusicXml(
-        title: String,
-        composer: String,
-        style: String,
-        fifths: Int,
-        isMinor: Boolean,
-        bpm: Int?,
-        bars: List<IRealBar>
+        title: String, composer: String, style: String, fifths: Int, isMinor: Boolean, bpm: Int?, bars: List<IRealBar>
     ): String {
-        val sb = StringBuilder()
-        val div = 768
-        var curBeats = 4
-        var curBeatType = 4
-        var lastRealChords: List<String> = emptyList()
-        val resolvedBarChords = MutableList<List<String>>(bars.size) { emptyList() }
-
+        val sb = StringBuilder(); val div = 768
+        var curBeats = 4; var curBeatType = 4
+        var lastReal: List<String> = emptyList()
+        val resolved = MutableList<List<String>>(bars.size) { emptyList() }
         for (i in bars.indices) {
             val b = bars[i]
-            b.timeSig?.let { curBeats = it.first; curBeatType = it.second }
             when {
-                b.repeatOne -> resolvedBarChords[i] = lastRealChords
+                b.repeatOne -> resolved[i] = lastReal
                 b.repeatTwo && i >= 2 -> {
-                    resolvedBarChords[i] = resolvedBarChords[i - 2]
+                    resolved[i] = resolved[i - 2]
                     if (i + 1 < bars.size && bars[i + 1].chords.isEmpty() && !bars[i + 1].repeatOne && !bars[i + 1].repeatTwo) {
-                        resolvedBarChords[i + 1] = resolvedBarChords[i - 1]
+                        resolved[i + 1] = resolved[i - 1]
                     }
                 }
                 else -> {
@@ -352,107 +205,128 @@ object IRealHtmlParser {
                     for (rawCh in b.chords) {
                         when (rawCh) {
                             "N.C." -> {}
-                            "/" -> out.lastOrNull()?.let { out.add(it) } ?: lastRealChords.lastOrNull()?.let { out.add(it) }
+                            "/" -> (out.lastOrNull() ?: lastReal.lastOrNull())?.let { out.add(it) }
                             else -> out.add(rawCh)
                         }
                     }
-                    resolvedBarChords[i] = out
-                    if (out.isNotEmpty()) lastRealChords = out
+                    resolved[i] = out; if (out.isNotEmpty()) lastReal = out
                 }
             }
         }
 
-        sb.append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
-        sb.append("""<score-partwise version="3.1">""").append('\n')
-        sb.append("""  <work><work-title>${escapeXml(title)}</work-title></work>""").append('\n')
-        sb.append("""  <identification>""").append('\n')
-        if (composer.isNotBlank()) sb.append("""    <creator type="composer">${escapeXml(composer)}</creator>""").append('\n')
-        if (style.isNotBlank()) sb.append("""    <creator type="lyricist">${escapeXml(style)}</creator>""").append('\n')
-        sb.append("""    <encoding><software>iReal Pro</software></encoding>""").append('\n')
-        sb.append("""  </identification>""").append('\n')
-        sb.append("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""").append('\n')
-        sb.append("""  <part id="P1">""").append('\n')
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine("""<score-partwise version="3.1">""")
+        sb.appendLine("""  <work><work-title>${escapeXml(title)}</work-title></work>""")
+        sb.appendLine("""  <identification>""")
+        if (composer.isNotBlank()) sb.appendLine("""    <creator type="composer">${escapeXml(composer)}</creator>""")
+        if (style.isNotBlank()) sb.appendLine("""    <creator type="lyricist">${escapeXml(style)}</creator>""")
+        sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""")
+        sb.appendLine("""  </identification>""")
+        sb.appendLine("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""")
+        sb.appendLine("""  <part id="P1">""")
 
-        curBeats = 4
-        curBeatType = 4
         bars.forEachIndexed { idx, b ->
-            val mNum = idx + 1
-            sb.append("""    <measure number="$mNum">""").append('\n')
-            if (b.newSystem && idx > 0) sb.append("""      <print new-system="yes"/>""").append('\n')
-
+            sb.appendLine("""    <measure number="${idx + 1}">""")
+            if (b.newSystem && idx > 0) sb.appendLine("""      <print new-system="yes"/>""")
             val barTs = b.timeSig
-            if (barTs != null) {
-                curBeats = barTs.first
-                curBeatType = barTs.second
-            }
-
-            sb.append("""      <attributes>""").append('\n')
+            if (barTs != null) { curBeats = barTs.first; curBeatType = barTs.second }
+            sb.appendLine("""      <attributes>""")
             if (idx == 0) {
-                sb.append("""        <divisions>$div</divisions>""").append('\n')
-                sb.append("""        <key><fifths>$fifths</fifths><mode>${if (isMinor) "minor" else "major"}</mode></key>""").append('\n')
+                sb.appendLine("""        <divisions>$div</divisions>""")
+                sb.appendLine("""        <key><fifths>$fifths</fifths><mode>${if (isMinor) "minor" else "major"}</mode></key>""")
             }
-            if (idx == 0 || barTs != null) {
-                sb.append("""        <time><beats>$curBeats</beats><beat-type>$curBeatType</beat-type></time>""").append('\n')
-            }
-            if (b.repeatOne) sb.append("""        <measure-repeat type="start">1</measure-repeat>""").append('\n')
-            else if (b.repeatTwo) sb.append("""        <measure-repeat type="start">2</measure-repeat>""").append('\n')
-            sb.append("""      </attributes>""").append('\n')
+            if (idx == 0 || barTs != null) sb.appendLine("""        <time><beats>$curBeats</beats><beat-type>$curBeatType</beat-type></time>""")
+            if (b.repeatOne) sb.appendLine("""        <measure-repeat type="start">1</measure-repeat>""")
+            else if (b.repeatTwo) sb.appendLine("""        <measure-repeat type="start">2</measure-repeat>""")
+            sb.appendLine("""      </attributes>""")
 
-            if (idx == 0 && bpm != null) {
-                sb.append("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$bpm</per-minute></metronome></direction-type><sound tempo="$bpm"/></direction>""").append('\n')
-            }
-            if (b.rehearsal != null) {
-                sb.append("""      <direction placement="above"><direction-type><rehearsal>${escapeXml(b.rehearsal!!)}</rehearsal></direction-type></direction>""").append('\n')
-            }
-            if (b.hasSegno) sb.append("""      <direction placement="above"><direction-type><segno/></direction-type></direction>""").append('\n')
-            if (b.hasCoda) sb.append("""      <direction placement="above"><direction-type><coda/></direction-type></direction>""").append('\n')
-            for (w in b.words) {
-                sb.append("""      <direction placement="above"><direction-type><words>${escapeXml(w)}</words></direction-type></direction>""").append('\n')
-            }
+            if (idx == 0 && bpm != null) sb.appendLine("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$bpm</per-minute></metronome></direction-type><sound tempo="$bpm"/></direction>""")
+            b.rehearsal?.let { sb.appendLine("""      <direction placement="above"><direction-type><rehearsal>${escapeXml(it)}</rehearsal></direction-type></direction>""") }
+            if (b.hasSegno) sb.appendLine("""      <direction placement="above"><direction-type><segno/></direction-type></direction>""")
+            if (b.hasCoda) sb.appendLine("""      <direction placement="above"><direction-type><coda/></direction-type></direction>""")
+            b.words.forEach { sb.appendLine("""      <direction placement="above"><direction-type><words>${escapeXml(it)}</words></direction-type></direction>""") }
 
             if (b.repeatStart || b.doubleBarStart || b.ending != null) {
-                sb.append("""      <barline location="left">""").append('\n')
-                if (b.repeatStart) sb.append("""        <bar-style>heavy-light</bar-style><repeat direction="forward"/>""").append('\n')
-                else if (b.doubleBarStart) sb.append("""        <bar-style>light-light</bar-style>""").append('\n')
-                if (b.ending != null) sb.append("""        <ending type="start" number="${escapeXml(b.ending!!)}">${escapeXml(b.ending!!)}.</ending>""").append('\n')
-                sb.append("""      </barline>""").append('\n')
+                sb.appendLine("""      <barline location="left">""")
+                if (b.repeatStart) sb.appendLine("""        <bar-style>heavy-light</bar-style><repeat direction="forward"/>""")
+                else if (b.doubleBarStart) sb.appendLine("""        <bar-style>light-light</bar-style>""")
+                b.ending?.let { sb.appendLine("""        <ending type="start" number="${escapeXml(it)}">${escapeXml(it)}.</ending>""") }
+                sb.appendLine("""      </barline>""")
             }
-
             if (b.repeatEnd || b.doubleBarEnd || b.finalBarEnd) {
-                sb.append("""      <barline location="right">""").append('\n')
+                sb.appendLine("""      <barline location="right">""")
                 when {
-                    b.repeatEnd -> sb.append("""        <bar-style>light-heavy</bar-style><repeat direction="backward"/>""").append('\n')
-                    b.finalBarEnd -> sb.append("""        <bar-style>light-heavy</bar-style>""").append('\n')
-                    b.doubleBarEnd -> sb.append("""        <bar-style>light-light</bar-style>""").append('\n')
+                    b.repeatEnd -> sb.appendLine("""        <bar-style>light-heavy</bar-style><repeat direction="backward"/>""")
+                    b.finalBarEnd -> sb.appendLine("""        <bar-style>light-heavy</bar-style>""")
+                    b.doubleBarEnd -> sb.appendLine("""        <bar-style>light-light</bar-style>""")
                 }
-                sb.append("""      </barline>""").append('\n')
+                sb.appendLine("""      </barline>""")
             }
 
             val totalTicks = (curBeats * div * 4) / curBeatType.coerceAtLeast(1)
-            val chords = resolvedBarChords[idx]
+            val chords = resolved[idx]
             if (chords.isEmpty()) {
-                sb.append("""      <note><rest/><duration>$totalTicks</duration></note>""").append('\n')
+                sb.appendLine("""      <note><rest/><duration>$totalTicks</duration></note>""")
             } else {
                 val baseDur = totalTicks / chords.size
                 var rem = totalTicks - baseDur * chords.size
                 for (chStr in chords) {
                     val dur = baseDur + if (rem > 0) { rem--; 1 } else 0
-                    val harmonyXml = chordStringToHarmonyXml(chStr)
-                    if (harmonyXml != null) sb.append(harmonyXml)
-                    sb.append("""      <note><rest/><duration>$dur</duration></note>""").append('\n')
+                    chordStringToHarmonyXml(chStr)?.let { sb.append(it) }
+                    sb.appendLine("""      <note><rest/><duration>$dur</duration></note>""")
                 }
             }
-            sb.append("""    </measure>""").append('\n')
+            sb.appendLine("""    </measure>""")
         }
-
-        sb.append("""  </part>""").append('\n')
-        sb.append("""</score-partwise>""").append('\n')
+        sb.appendLine("""  </part>""").appendLine("""</score-partwise>""")
         return sb.toString()
     }
 
     private fun chordStringToHarmonyXml(raw: String): String? {
         val parts = raw.split("/", limit = 2)
-        val main = parts[0]
-        val bass = parts.getOrNull(1)
-        val rootMatch = Regex("^([A-G])([#b]?)(.*)$").find(main) ?: return null
-       
+        val m = Regex("^([A-G])([#b]?)(.*)$").find(parts[0]) ?: return null
+        val alter = when (m.groupValues[2]) { "#" -> 1; "b" -> -1; else -> 0 }
+        val qual = normalizeQuality(m.groupValues[3])
+        val sb = StringBuilder()
+        sb.appendLine("""      <harmony print-frame="no">""")
+        sb.append("""        <root><root-step>${m.groupValues[1]}</root-step>""")
+        if (alter != 0) sb.append("""<root-alter>$alter</root-alter>""")
+        sb.appendLine("""</root>""")
+        sb.appendLine("""        <kind text="${escapeXml(qual)}">other</kind>""")
+        parts.getOrNull(1)?.trim()?.let { bass ->
+            Regex("^([A-G])([#b]?)$").find(bass)?.let { bm ->
+                val ba = when (bm.groupValues[2]) { "#" -> 1; "b" -> -1; else -> 0 }
+                sb.append("""        <bass><bass-step>${bm.groupValues[1]}</bass-step>""")
+                if (ba != 0) sb.append("""<bass-alter>$ba</bass-alter>""")
+                sb.appendLine("""</bass>""")
+            }
+        }
+        sb.appendLine("""      </harmony>""")
+        return sb.toString()
+    }
+
+    private fun normalizeQuality(q: String): String = when (q) {
+        "^", "^7" -> "Δ"; "^9" -> "Δ9"; "^13" -> "Δ13"
+        "h", "h7" -> "ø"; "o" -> "o"; "o7" -> "o7"; "sus" -> "sus4"
+        else -> q.replace("^", "Δ").replace("h", "ø")
+    }
+
+    private fun percentDecode(input: String): String {
+        val out = ByteArrayOutputStream(input.length)
+        var i = 0
+        while (i < input.length) {
+            if (input[i] == '%' && i + 2 < input.length) {
+                val hex = input.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null) { out.write(hex); i += 3; continue }
+            }
+            out.write(input[i].toString().toByteArray(Charsets.UTF_8)); i++
+        }
+        return out.toByteArray().toString(Charsets.UTF_8)
+    }
+
+    private fun unescapeHtml(s: String): String =
+        s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
+
+    private fun escapeXml(s: String): String =
+        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
