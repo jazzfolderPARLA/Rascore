@@ -9,6 +9,7 @@ object ChordRenderer {
 
     private sealed interface QualityToken {
         data class Text(val text: String) : QualityToken
+        data object MinorDash : QualityToken
         data class DimSymbol(val symbol: String) : QualityToken
         data class Accidental(val alter: Int) : QualityToken
     }
@@ -319,7 +320,7 @@ object ChordRenderer {
         val rootAccWidth = if (chord.rootAlter != 0) baseSize * 0.02f + measureAccidentalWidth(chord.rootAlter, rootCapH, chordTf, bravuraTf, scaleX) else 0f
 
         val tokens = tokenizeQuality(chord.qualityText)
-        val qualSize = baseSize * 0.45f
+        val qualSize = baseSize * 0.58f
         val qualPaint = makePaint(chordTf, qualSize, scaleX, 0)
         val halfDimPaint = makePaint(chordTf, baseSize * 0.62f, scaleX, 0)
         val dimPaint = makePaint(chordTf, baseSize * 0.50f, scaleX, 0)
@@ -328,6 +329,7 @@ object ChordRenderer {
         tokens.forEachIndexed { i, tok ->
             if (i > 0 && tok is QualityToken.DimSymbol) qualW += baseSize * 0.02f
             qualW += when (tok) {
+                is QualityToken.MinorDash -> baseSize * 0.28f * scaleX + baseSize * 0.04f
                 is QualityToken.Text -> qualPaint.measureText(tok.text)
                 is QualityToken.DimSymbol -> {
                     val p = if (tok.symbol == "ø") halfDimPaint else dimPaint
@@ -361,20 +363,29 @@ object ChordRenderer {
         canvas.drawText(m.symbol.rootStep, cx, baselineY, makePaint(chordTf, m.baseSize, m.scaleX, color)); cx += m.rootWidth
         if (m.symbol.rootAlter != 0) {
             cx += m.baseSize * 0.02f
-            // Alteración de la raíz más arriba (mitad superior)
             cx += drawAccidental(canvas, m.symbol.rootAlter, cx, baselineY - m.rootCapH * 0.46f, m.rootCapH, chordTf, bravuraTf, m.scaleX, color)
         }
-        val qualSize = m.baseSize * 0.45f
+        val qualSize = m.baseSize * 0.58f
         val qualPaint = makePaint(chordTf, qualSize, m.scaleX, color)
         val halfDimPaint = makePaint(chordTf, m.baseSize * 0.62f, m.scaleX, color)
         val dimPaint = makePaint(chordTf, m.baseSize * 0.50f, m.scaleX, color)
-        val qualBaselineY = baselineY - m.rootCapH * 0.44f
+        val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            strokeWidth = (m.rootCapH * 0.095f).coerceAtLeast(1.6f)
+            strokeCap = Paint.Cap.ROUND
+        }
 
         m.qualityTokens.forEachIndexed { i, tok ->
             if (i > 0 && tok is QualityToken.DimSymbol) cx += m.baseSize * 0.02f
             when (tok) {
+                is QualityToken.MinorDash -> {
+                    val dashW = m.baseSize * 0.26f * m.scaleX
+                    val dashY = baselineY - m.rootCapH * 0.28f
+                    canvas.drawLine(cx + m.baseSize * 0.02f, dashY, cx + m.baseSize * 0.02f + dashW, dashY, dashPaint)
+                    cx += dashW + m.baseSize * 0.06f
+                }
                 is QualityToken.Text -> {
-                    canvas.drawText(tok.text, cx, qualBaselineY, qualPaint)
+                    canvas.drawText(tok.text, cx, baselineY, qualPaint)
                     cx += qualPaint.measureText(tok.text)
                 }
                 is QualityToken.DimSymbol -> {
@@ -384,7 +395,7 @@ object ChordRenderer {
                     canvas.drawText(tok.symbol, cx - b.left + m.baseSize * 0.01f, dy, p)
                     cx += b.width().toFloat() + m.baseSize * 0.03f
                 }
-                is QualityToken.Accidental -> cx += drawAccidental(canvas, tok.alter, cx, baselineY - m.rootCapH * 0.46f, m.rootCapH * 0.76f, chordTf, bravuraTf, m.scaleX, color) + m.baseSize * 0.015f
+                is QualityToken.Accidental -> cx += drawAccidental(canvas, tok.alter, cx, baselineY - m.rootCapH * 0.08f, m.rootCapH * 0.68f, chordTf, bravuraTf, m.scaleX, color) + m.baseSize * 0.015f
             }
         }
         m.symbol.bassStep?.let { bs ->
@@ -427,6 +438,7 @@ object ChordRenderer {
         for (i in quality.indices) {
             val ch = quality[i]; val prev = quality.getOrNull(i - 1); val next = quality.getOrNull(i + 1)
             when {
+                ch == '-' && i == 0 -> { flush(); out.add(QualityToken.MinorDash) }
                 ch == 'ø' -> { flush(); out.add(QualityToken.DimSymbol("ø")) }
                 ch == '°' -> { flush(); out.add(QualityToken.DimSymbol("o")) }
                 ch == 'o' && (prev == null || !prev.isLetter()) -> { flush(); out.add(QualityToken.DimSymbol("o")) }
