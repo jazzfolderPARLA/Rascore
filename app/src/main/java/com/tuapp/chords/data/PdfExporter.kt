@@ -67,19 +67,20 @@ object PdfExporter {
         var canvas = page.canvas
         var y = drawHeader(canvas, song, chordTf, bravuraTf)
 
-        val rows = buildRows(song.measures)
+        val rows = buildRows(song.measures, song.barsPerLine)
         val annByMeasure = annotations.groupBy { it.measureNumber }
         val usableW = PAGE_W - 2f * MARGIN_X - GUTTER_W
+        val minCols = maxOf(4, song.barsPerLine)
 
         rows.forEachIndexed { rIdx, row ->
-            val colsInRow = maxOf(4, row.size)
+            val colsInRow = maxOf(minCols, row.size)
             val cellW = usableW / colsInRow
-            val hasTopMarks = row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || !it.staffText.isNullOrBlank() }
+            val hasTopMarks = row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || it.hasFermata || !it.staffText.isNullOrBlank() }
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
 
             val topBand = if (hasTopMarks || hasAnyAnn) 20f else 8f
-            val barH = 44f
+            val barH = if (colsInRow >= 8) 38f else 44f
             val bottomReserve = if (hasBottomSpace) 19f else 3f
             val rowH = topBand + barH + bottomReserve
 
@@ -185,10 +186,10 @@ object PdfExporter {
             !nextHasLeftBar -> canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP)
         }
 
-        val hasTopMarks = m.rehearsalMark != null || m.hasSegno || m.hasCoda || !m.staffText.isNullOrBlank()
+        val hasTopMarks = m.rehearsalMark != null || m.hasSegno || m.hasCoda || m.hasFermata || !m.staffText.isNullOrBlank()
         var topMarksWidth = 0f
         if (hasTopMarks) {
-            topMarksWidth = ChordRenderer.drawTopStrip(canvas, m.rehearsalMark, m.hasSegno, m.hasCoda, m.staffText, x + 1.5f, x + w - 2f, y, barTop - 1.5f, chordTf, bravuraTf, Color.BLACK, Color.WHITE, crimson)
+            topMarksWidth = ChordRenderer.drawTopStrip(canvas, m.rehearsalMark, m.hasSegno, m.hasCoda, m.staffText, x + 1.5f, x + w - 2f, y, barTop - 1.5f, chordTf, bravuraTf, Color.BLACK, Color.WHITE, crimson, m.hasFermata)
         }
 
         val hasEndingLabel = (m.endingRole == EndingSpanRole.START || m.endingRole == EndingSpanRole.SINGLE) && !m.endingNumber.isNullOrBlank()
@@ -250,24 +251,29 @@ object PdfExporter {
         isFirstCol: Boolean, prevHasRepeatEnd: Boolean, repeatEndOuterX: Float, lineP: Paint, chordTf: Typeface
     ) {
         val role = m.endingRole; val num = m.endingNumber
-        if (role == EndingSpanRole.NONE || num.isNullOrBlank()) return
+        if (role == EndingSpanRole.NONE || num == null) return
         val bracketP = Paint(lineP).apply { strokeWidth = 1.15f }
         val startX = when { role == EndingSpanRole.MIDDLE || role == EndingSpanRole.STOP -> x; prevHasRepeatEnd -> x + 3.5f; isFirstCol -> x + 0.8f; else -> x + 1.5f }
         val endX = when { role == EndingSpanRole.START || role == EndingSpanRole.MIDDLE -> x + w; m.repeatEnd -> repeatEndOuterX; else -> x + w - 2f }
         canvas.drawLine(startX, barTop, endX, barTop, bracketP)
         if (role == EndingSpanRole.START || role == EndingSpanRole.SINGLE) {
             canvas.drawLine(startX, barTop, startX, barTop + 8f, bracketP)
-            val endP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 10.5f; color = Color.BLACK; isFakeBoldText = true }
-            canvas.drawText("$num.", startX + 3.5f, barTop + 10f, endP)
+            if (num.isNotBlank()) {
+                val endP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 10.5f; color = Color.BLACK; isFakeBoldText = true }
+                canvas.drawText("$num.", startX + 3.5f, barTop + 10f, endP)
+            }
         }
     }
 
-    private fun buildRows(measures: List<ParsedMeasure>): List<List<ParsedMeasure>> {
+    private fun buildRows(measures: List<ParsedMeasure>, barsPerLine: Int): List<List<ParsedMeasure>> {
+        val hasExplicit = measures.any { it.startsNewLine }
+        val maxCols = if (barsPerLine >= 8) 8 else 4
         val rows = mutableListOf<List<ParsedMeasure>>(); var current = mutableListOf<ParsedMeasure>()
         for (m in measures) {
             if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
             current.add(m)
-            if (current.size == 4) { rows.add(current); current = mutableListOf() }
+            if (!hasExplicit && current.size == maxCols) { rows.add(current); current = mutableListOf() }
+            else if (hasExplicit && current.size == 8) { rows.add(current); current = mutableListOf() }
         }
         if (current.isNotEmpty()) rows.add(current)
         return rows
