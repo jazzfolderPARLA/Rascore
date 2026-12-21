@@ -40,21 +40,22 @@ fun SetlistDetailScreen(
 ) {
     val allSetlists by database.setlistDao().observeAllSetlists().collectAsState(initial = emptyList())
     val setlist = allSetlists.find { it.id == setlistId }
-
     val rawItems by database.setlistDao().observeSetlistItems(setlistId).collectAsState(initial = emptyList())
     val allSongs by database.songDao().observeAllSongs().collectAsState(initial = emptyList())
 
     var showAddSongsDialog by remember { mutableStateOf(false) }
     var showExportSetlistSheet by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var longPressedItem by remember { mutableStateOf<SetlistSongDetail?>(null) }
     val scope = rememberCoroutineScope()
 
-    val sortedItems = remember(rawItems, setlist?.sortMode) {
-        if (setlist?.sortMode == SetlistSortMode.ALPHABETICAL) {
-            val collator = Collator.getInstance(Locale("es", "ES"))
-            rawItems.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
-        } else {
-            rawItems.sortedBy { it.item.customOrderIndex }
+    val sortMode = setlist?.sortMode ?: SetlistSortMode.CUSTOM
+    val sortedItems = remember(rawItems, sortMode) {
+        val collator = Collator.getInstance(Locale("es", "ES"))
+        when (sortMode) {
+            SetlistSortMode.ALPHABETICAL -> rawItems.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
+            SetlistSortMode.ALPHABETICAL_DESC -> rawItems.sortedWith { a, b -> collator.compare(b.song.title, a.song.title) }
+            SetlistSortMode.CUSTOM -> rawItems.sortedBy { it.item.customOrderIndex }
         }
     }
 
@@ -68,85 +69,87 @@ fun SetlistDetailScreen(
                     actionIconContentColor = Color.White
                 ),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                    }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                 },
                 title = { Text(setlist?.name ?: "Setlist", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
                 actions = {
                     if (setlist != null && sortedItems.isNotEmpty()) {
-                        IconButton(onClick = { showExportSetlistSheet = true }) {
-                            Icon(Icons.Default.Share, contentDescription = "Exportar setlist")
-                        }
-                    }
-                    if (setlist != null) {
-                        val isAlpha = setlist.sortMode == SetlistSortMode.ALPHABETICAL
-                        FilledTonalButton(
-                            onClick = {
-                                val nextMode = if (isAlpha) SetlistSortMode.CUSTOM else SetlistSortMode.ALPHABETICAL
-                                scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = nextMode)) }
-                            },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.22f),
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isAlpha) "A-Z" else "Manual")
-                        }
+                        IconButton(onClick = { showExportSetlistSheet = true }) { Icon(Icons.Default.Share, "Exportar setlist") }
                     }
                 }
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            FloatingActionButton(
                 onClick = { showAddSongsDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Añadir temas") }
-            )
+                contentColor = Color.White
+            ) { Icon(Icons.Default.Add, contentDescription = "Añadir temas") }
         }
     ) { padding ->
-        if (sortedItems.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                EmptyStateBox("Este setlist está vacío.\nPulsa 'Añadir temas' para agregar canciones.")
-            }
-        } else {
-            val isManualOrder = setlist?.sortMode == SetlistSortMode.CUSTOM
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(vertical = 8.dp)) {
-                itemsIndexed(sortedItems, key = { _, detail -> detail.item.id }) { index, detail ->
-                    val transposeLabel = formatSetlistTransposeBadge(detail)
-                    ListItem(
-                        leadingContent = { Text("${index + 1}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
-                        headlineContent = { Text(detail.song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = if (transposeLabel != null) { { Text(transposeLabel, color = MaterialTheme.colorScheme.secondary) } } else null,
-                        trailingContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isManualOrder) {
-                                    IconButton(enabled = index > 0, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index - 1) } }) {
-                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Subir")
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (sortedItems.isEmpty()) {
+                EmptyStateBox("Este setlist está vacío.\nPulsa '+' para agregar canciones.")
+            } else {
+                val isManualOrder = sortMode == SetlistSortMode.CUSTOM
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    itemsIndexed(sortedItems, key = { _, detail -> detail.item.id }) { index, detail ->
+                        val transposeLabel = formatSetlistTransposeBadge(detail)
+                        ListItem(
+                            leadingContent = { Text("${index + 1}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                            headlineContent = { Text(detail.song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = if (transposeLabel != null) { { Text(transposeLabel, color = MaterialTheme.colorScheme.secondary) } } else null,
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isManualOrder) {
+                                        IconButton(enabled = index > 0, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index - 1) } }) {
+                                            Icon(Icons.Default.KeyboardArrowUp, "Subir")
+                                        }
+                                        IconButton(enabled = index < sortedItems.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index + 1) } }) {
+                                            Icon(Icons.Default.KeyboardArrowDown, "Bajar")
+                                        }
                                     }
-                                    IconButton(enabled = index < sortedItems.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index + 1) } }) {
-                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Bajar")
+                                    IconButton(onClick = { scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(detail.item.id) } }) {
+                                        Icon(Icons.Default.Close, "Quitar")
                                     }
                                 }
-                                IconButton(onClick = { scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(detail.item.id) } }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Quitar")
-                                }
-                            }
-                        },
-                        modifier = Modifier.combinedClickable(
-                            onClick = { onOpenSongAtIndex(sortedItems, index) },
-                            onLongClick = { longPressedItem = detail }
+                            },
+                            modifier = Modifier.combinedClickable(onClick = { onOpenSongAtIndex(sortedItems, index) }, onLongClick = { longPressedItem = detail })
                         )
-                    )
-                    HorizontalDivider()
+                        HorizontalDivider()
+                    }
+                    item { Spacer(Modifier.height(84.dp)) }
                 }
-                item { Spacer(Modifier.height(76.dp)) }
+            }
+
+            if (setlist != null) {
+                Box(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    FilledTonalButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when (sortMode) {
+                                SetlistSortMode.ALPHABETICAL -> "Alfabético ↑"
+                                SetlistSortMode.ALPHABETICAL_DESC -> "Alfabético ↓"
+                                SetlistSortMode.CUSTOM -> "Manual"
+                            }
+                        )
+                    }
+                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                        DropdownMenuItem(text = { Text("Manual") }, onClick = {
+                            showSortMenu = false
+                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.CUSTOM)) }
+                        })
+                        DropdownMenuItem(text = { Text("Alfabético ↑") }, onClick = {
+                            showSortMenu = false
+                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL)) }
+                        })
+                        DropdownMenuItem(text = { Text("Alfabético ↓") }, onClick = {
+                            showSortMenu = false
+                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL_DESC)) }
+                        })
+                    }
+                }
             }
         }
     }
@@ -168,50 +171,24 @@ fun SetlistDetailScreen(
     }
 
     if (showExportSetlistSheet && setlist != null) {
-        ModalBottomSheet(onDismissRequest = { showExportSetlistSheet = false }) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        ModalBottomSheet({ showExportSetlistSheet = false }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text("Exportar ${setlist.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem(
-                    headlineContent = { Text("Exportar como PDF") },
-                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
-                    modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistPdf(setlist, sortedItems) }
-                )
-                ListItem(
-                    headlineContent = { Text("Exportar canciones MusicXML (.zip)") },
-                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
-                    modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistXmlZip(setlist, sortedItems) }
-                )
-                ListItem(
-                    headlineContent = { Text("Exportar paquete Rascore (.zip)") },
-                    leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
-                    modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistBundle(setlist, sortedItems) }
-                )
+                ListItem({ Text("Exportar como PDF") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistPdf(setlist, sortedItems) })
+                ListItem({ Text("Exportar canciones MusicXML (.zip)") }, leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistXmlZip(setlist, sortedItems) })
+                ListItem({ Text("Exportar paquete RaScore (.zip)") }, leadingContent = { Icon(Icons.Default.Share, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistBundle(setlist, sortedItems) })
             }
         }
     }
 
     longPressedItem?.let { detail ->
-        ModalBottomSheet(onDismissRequest = { longPressedItem = null }) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        ModalBottomSheet({ longPressedItem = null }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text(detail.song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem(
-                    headlineContent = { Text("Exportar como PDF (en tono del setlist)") },
-                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
-                    modifier = Modifier.clickable { longPressedItem = null; onExportSongPdf(detail) }
-                )
-                ListItem(
-                    headlineContent = { Text("Exportar como MusicXML (transpuesto)") },
-                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
-                    modifier = Modifier.clickable { longPressedItem = null; onExportSongXml(detail) }
-                )
-                ListItem(
-                    headlineContent = { Text("Quitar del setlist", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable {
-                        val toRemove = detail.item.id; longPressedItem = null
-                        scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(toRemove) }
-                    }
-                )
+                ListItem({ Text("Exportar como PDF (en tono del setlist)") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { longPressedItem = null; onExportSongPdf(detail) })
+                ListItem({ Text("Exportar como MusicXML (transpuesto)") }, leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { longPressedItem = null; onExportSongXml(detail) })
+                ListItem({ Text("Quitar del setlist", color = MaterialTheme.colorScheme.error) }, leadingContent = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                    modifier = Modifier.clickable { val id = detail.item.id; longPressedItem = null; scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(id) } })
             }
         }
     }
@@ -221,36 +198,25 @@ fun SetlistDetailScreen(
 private fun AddSongsToSetlistDialog(allSongs: List<SongEntity>, onAddSelected: (List<SongEntity>) -> Unit, onDismiss: () -> Unit) {
     val selectedIds = remember { mutableStateListOf<Long>() }
     var filter by remember { mutableStateOf("") }
-    val filtered = remember(allSongs, filter) {
-        if (filter.isBlank()) allSongs else allSongs.filter { it.title.contains(filter, ignoreCase = true) }
-    }
-
+    val filtered = remember(allSongs, filter) { if (filter.isBlank()) allSongs else allSongs.filter { it.title.contains(filter, true) } }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Añadir canciones") },
+        onDismissRequest = onDismiss, title = { Text("Añadir canciones") },
         text = {
-            Column(modifier = Modifier.heightIn(max = 380.dp)) {
-                OutlinedTextField(value = filter, onValueChange = { filter = it }, placeholder = { Text("Filtrar...") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            Column(Modifier.heightIn(max = 380.dp)) {
+                OutlinedTextField(filter, { filter = it }, placeholder = { Text("Filtrar...") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 LazyColumn {
                     items(filtered, key = { it.id }) { song ->
                         val checked = selectedIds.contains(song.id)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { if (checked) selectedIds.remove(song.id) else selectedIds.add(song.id) }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { if (it) selectedIds.add(song.id) else selectedIds.remove(song.id) })
+                        Row(Modifier.fillMaxWidth().clickable { if (checked) selectedIds.remove(song.id) else selectedIds.add(song.id) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked, { if (it) selectedIds.add(song.id) else selectedIds.remove(song.id) })
                             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         },
-        confirmButton = {
-            Button(onClick = { onAddSelected(allSongs.filter { it.id in selectedIds }) }, enabled = selectedIds.isNotEmpty()) {
-                Text("Añadir (${selectedIds.size})")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+        confirmButton = { Button(onClick = { onAddSelected(allSongs.filter { it.id in selectedIds }) }, enabled = selectedIds.isNotEmpty()) { Text("Añadir (${selectedIds.size})") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } }
     )
 }
 
