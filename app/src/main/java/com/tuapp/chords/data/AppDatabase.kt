@@ -14,11 +14,20 @@ data class SetlistSongDetail(
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM songs ORDER BY customOrderIndex ASC, title COLLATE NOCASE ASC")
     fun observeAllSongs(): Flow<List<SongEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSong(song: SongEntity): Long
+
+    @Update
+    suspend fun updateSong(song: SongEntity)
+
+    @Query("UPDATE songs SET customOrderIndex = :newIndex WHERE id = :songId")
+    suspend fun updateSongOrder(songId: Long, newIndex: Int)
+
+    @Query("SELECT COALESCE(MAX(customOrderIndex), -1) + 1 FROM songs")
+    suspend fun getNextSongOrderIndex(): Int
 
     @Delete
     suspend fun deleteSong(song: SongEntity)
@@ -35,6 +44,9 @@ interface AnnotationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(annotation: MeasureAnnotationEntity)
 
+    @Query("DELETE FROM measure_annotations WHERE songId = :songId AND measureNumber = :measure")
+    suspend fun deleteAllInMeasure(songId: Long, measure: Int)
+
     @Query("DELETE FROM measure_annotations WHERE songId = :songId AND measureNumber = :measure AND slotIndex = :slot")
     suspend fun deleteSlot(songId: Long, measure: Int, slot: Int)
 
@@ -43,24 +55,17 @@ interface AnnotationDao {
 
     @Transaction
     suspend fun upsertAnnotation(
-        songId: Long,
-        measureNumber: Int,
-        slotIndex: Int,
-        symbolType: MusicSymbolType,
-        hasDot: Boolean,
-        hasTie: Boolean
+        songId: Long, measureNumber: Int, slotIndex: Int,
+        symbolType: MusicSymbolType, hasDot: Boolean, hasTie: Boolean
     ) {
         deleteSlot(songId, measureNumber, slotIndex)
-        insert(
-            MeasureAnnotationEntity(
-                songId = songId,
-                measureNumber = measureNumber,
-                slotIndex = slotIndex,
-                symbolType = symbolType,
-                hasDot = hasDot,
-                hasTieToNext = hasTie
-            )
-        )
+        insert(MeasureAnnotationEntity(songId = songId, measureNumber = measureNumber, slotIndex = slotIndex, symbolType = symbolType, hasDot = hasDot, hasTieToNext = hasTie))
+    }
+
+    @Transaction
+    suspend fun replaceMeasureAnnotations(songId: Long, measureNumber: Int, items: List<MeasureAnnotationEntity>) {
+        deleteAllInMeasure(songId, measureNumber)
+        items.forEach { insert(it.copy(id = 0, songId = songId, measureNumber = measureNumber)) }
     }
 }
 
@@ -78,7 +83,7 @@ interface MeasureGridDao {
 
 @Dao
 interface SetlistDao {
-    @Query("SELECT * FROM setlists ORDER BY name COLLATE NOCASE ASC")
+    @Query("SELECT * FROM setlists ORDER BY customOrderIndex ASC, name COLLATE NOCASE ASC")
     fun observeAllSetlists(): Flow<List<SetlistEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -86,6 +91,12 @@ interface SetlistDao {
 
     @Update
     suspend fun updateSetlist(setlist: SetlistEntity)
+
+    @Query("UPDATE setlists SET customOrderIndex = :newIndex WHERE id = :setlistId")
+    suspend fun updateSetlistOrder(setlistId: Long, newIndex: Int)
+
+    @Query("SELECT COALESCE(MAX(customOrderIndex), -1) + 1 FROM setlists")
+    suspend fun getNextSetlistOrderIndex(): Int
 
     @Delete
     suspend fun deleteSetlist(setlist: SetlistEntity)
@@ -111,14 +122,8 @@ interface SetlistDao {
 }
 
 @Database(
-    entities = [
-        SongEntity::class,
-        MeasureAnnotationEntity::class,
-        MeasureGridEntity::class,
-        SetlistEntity::class,
-        SetlistItemEntity::class
-    ],
-    version = 2,
+    entities = [SongEntity::class, MeasureAnnotationEntity::class, MeasureGridEntity::class, SetlistEntity::class, SetlistItemEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -147,14 +152,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `songs` ADD COLUMN `customOrderIndex` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `setlists` ADD COLUMN `customOrderIndex` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "chords_database.db"
-                )
-                    .addMigrations(MIGRATION_1_2)
+                Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "chords_database.db")
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
