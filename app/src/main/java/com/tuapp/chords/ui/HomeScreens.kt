@@ -253,7 +253,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Botón único abajo a la izquierda para desplegar ordenación
                 val activeMode = if (selectedTab == 0) settings.setlistsSortMode else settings.songsSortMode
                 Box(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                     FilledTonalButton(onClick = { showSortMenu = true }) {
@@ -310,7 +309,7 @@ fun HomeScreen(
         ModalBottomSheet({ showBibliotecaPlusSheet = false }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Biblioteca", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                ListItem(headlineContent = { Text("Nuevo") }, supportingContent = { Text("Crea una partitura nueva desde cero") }, leadingContent = { Icon(Icons.Default.Edit, null) },
+                ListItem(headlineContent = { Text("Nuevo") }, supportingContent = { Text("Crea una partitura desde plantilla") }, leadingContent = { Icon(Icons.Default.Edit, null) },
                     modifier = Modifier.clickable { showBibliotecaPlusSheet = false; showNewSongDialog = true })
                 ListItem(headlineContent = { Text("Importar") }, supportingContent = { Text("Carga archivos (.musicxml, .mxl, .html, .zip) o carpetas") }, leadingContent = { Icon(Icons.Default.FileUpload, null) },
                     modifier = Modifier.clickable { showBibliotecaPlusSheet = false; showImportOptionsSheet = true })
@@ -319,11 +318,11 @@ fun HomeScreen(
     }
 
     if (showNewSongDialog) {
-        NewBlankSongDialog(onDismiss = { showNewSongDialog = false }) { title, composer, style, bpm, beats, beatType, measureCount ->
+        NewBlankSongDialog(onDismiss = { showNewSongDialog = false }) { title, composer, style, bpm, beats, beatType, barsPerLine, measureCount ->
             showNewSongDialog = false
             scope.launch {
                 val created = withContext(Dispatchers.IO) {
-                    val xml = buildBlankSongXml(title, composer, style, bpm, beats, beatType, measureCount)
+                    val xml = buildBlankSongXml(title, composer, style, bpm, beats, beatType, barsPerLine, measureCount)
                     val parsed = MusicXmlParser.parseFromBytes(xml.toByteArray(Charsets.UTF_8), "$title.musicxml").first
                     val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
                     val localFile = File(songsDir, "${UUID.randomUUID()}.musicxml").apply { writeText(xml) }
@@ -382,42 +381,23 @@ fun HomeScreen(
 }
 
 @Composable
-private fun AlphabetFastScroller(
-    descending: Boolean,
-    onSelectLetter: (Char) -> Unit,
-    onRelease: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun AlphabetFastScroller(descending: Boolean, onSelectLetter: (Char) -> Unit, onRelease: () -> Unit, modifier: Modifier = Modifier) {
     val letters = remember(descending) { if (descending) ('Z' downTo 'A').toList() else ('A'..'Z').toList() }
     var railHeightPx by remember { mutableIntStateOf(1) }
-
     Column(
-        modifier = modifier
-            .width(22.dp)
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier.width(22.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
             .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
             .pointerInput(letters) {
                 detectVerticalDragGestures(
-                    onDragEnd = { onRelease() },
-                    onDragCancel = { onRelease() },
-                    onVerticalDrag = { change, _ ->
-                        val idx = ((change.position.y / railHeightPx) * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                        onSelectLetter(letters[idx])
-                    }
+                    onDragEnd = { onRelease() }, onDragCancel = { onRelease() },
+                    onVerticalDrag = { change, _ -> onSelectLetter(letters[((change.position.y / railHeightPx) * letters.size).toInt().coerceIn(0, letters.lastIndex)]) }
                 )
-            }
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly
+            }.padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly
     ) {
         letters.forEach { ch ->
-            Text(
-                "$ch", fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable { onSelectLetter(ch) }
-            )
+            Text("$ch", fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { onSelectLetter(ch) })
         }
     }
 }
@@ -430,30 +410,24 @@ private fun normalizedInitial(title: String): Char {
 private fun findSongIndexForLetter(songs: List<SongEntity>, letter: Char, descending: Boolean): Int {
     val exact = songs.indexOfFirst { normalizedInitial(it.title) == letter }
     if (exact >= 0) return exact
-    return if (descending) {
-        songs.indexOfFirst { normalizedInitial(it.title) <= letter }.takeIf { it >= 0 } ?: 0
-    } else {
-        songs.indexOfFirst { normalizedInitial(it.title) >= letter }.takeIf { it >= 0 } ?: songs.lastIndex
-    }
+    return if (descending) songs.indexOfFirst { normalizedInitial(it.title) <= letter }.takeIf { it >= 0 } ?: 0
+    else songs.indexOfFirst { normalizedInitial(it.title) >= letter }.takeIf { it >= 0 } ?: songs.lastIndex
 }
 
 private suspend fun swapSongsOrder(database: AppDatabase, current: List<SongEntity>, from: Int, to: Int) {
     if (from !in current.indices || to !in current.indices) return
-    val m = current.toMutableList()
-    val moved = m.removeAt(from); m.add(to, moved)
+    val m = current.toMutableList(); val moved = m.removeAt(from); m.add(to, moved)
     m.forEachIndexed { idx, s -> database.songDao().updateSongOrder(s.id, idx) }
 }
 
 private suspend fun swapSetlistsOrder(database: AppDatabase, current: List<SetlistEntity>, from: Int, to: Int) {
     if (from !in current.indices || to !in current.indices) return
-    val m = current.toMutableList()
-    val moved = m.removeAt(from); m.add(to, moved)
+    val m = current.toMutableList(); val moved = m.removeAt(from); m.add(to, moved)
     m.forEachIndexed { idx, sl -> database.setlistDao().updateSetlistOrder(sl.id, idx) }
 }
 
 private suspend fun duplicateSong(context: Context, database: AppDatabase, src: SongEntity) {
-    val srcFile = File(src.localXmlPath)
-    if (!srcFile.exists()) return
+    val srcFile = File(src.localXmlPath); if (!srcFile.exists()) return
     val newTitle = "${src.title} (Copia)"
     val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
     val destFile = File(songsDir, "${UUID.randomUUID()}.musicxml")
@@ -462,32 +436,32 @@ private suspend fun duplicateSong(context: Context, database: AppDatabase, src: 
     MusicXmlExporter.updateSongMetadataInXml(destFile.absolutePath, newTitle, parsed.composer, parsed.style, parsed.tempo, parsed.tempoBeatUnit, parsed.tempoBeatDot)
     val nextIdx = database.songDao().getNextSongOrderIndex()
     val newSongId = database.songDao().insertSong(src.copy(id = 0, title = newTitle, localXmlPath = destFile.absolutePath, customOrderIndex = nextIdx))
-    database.measureGridDao().getGridsForSongOnce(src.id).forEach { g ->
-        database.measureGridDao().setMeasureGrid(g.copy(songId = newSongId))
-    }
-    database.annotationDao().getAnnotationsForSongOnce(src.id).forEach { ann ->
-        database.annotationDao().insert(ann.copy(id = 0, songId = newSongId))
-    }
+    database.measureGridDao().getGridsForSongOnce(src.id).forEach { g -> database.measureGridDao().setMeasureGrid(g.copy(songId = newSongId)) }
+    database.annotationDao().getAnnotationsForSongOnce(src.id).forEach { ann -> database.annotationDao().insert(ann.copy(id = 0, songId = newSongId)) }
 }
 
 private suspend fun duplicateSetlist(database: AppDatabase, src: SetlistEntity) {
     val nextIdx = database.setlistDao().getNextSetlistOrderIndex()
     val newId = database.setlistDao().insertSetlist(src.copy(id = 0, name = "${src.name} (Copia)", customOrderIndex = nextIdx))
-    val items = database.setlistDao().observeSetlistItems(src.id).first()
-    items.forEach { d ->
-        database.setlistDao().insertSetlistItem(d.item.copy(id = 0, setlistId = newId))
-    }
+    database.setlistDao().observeSetlistItems(src.id).first().forEach { d -> database.setlistDao().insertSetlistItem(d.item.copy(id = 0, setlistId = newId)) }
+}
+
+private enum class NewChartTemplate(val label: String, val barsPerLine: Int, val lineCount: Int) {
+    BLANK("En blanco (1 línea)", 4, 1),
+    FOUR_BY_TWELVE("4 compases × 12 líneas", 4, 12),
+    EIGHT_BY_TWELVE("8 compases × 12 líneas (mitad)", 8, 12)
 }
 
 @Composable
 private fun NewBlankSongDialog(
     onDismiss: () -> Unit,
-    onCreate: (title: String, composer: String, style: String, bpm: Int?, beats: Int, beatType: Int, measureCount: Int) -> Unit
+    onCreate: (title: String, composer: String, style: String, bpm: Int?, beats: Int, beatType: Int, barsPerLine: Int, measureCount: Int) -> Unit
 ) {
     var title by remember { mutableStateOf("") }; var composer by remember { mutableStateOf("") }
     var style by remember { mutableStateOf("") }; var bpmText by remember { mutableStateOf("120") }
-    var selectedTs by remember { mutableStateOf(4 to 4) }; var measureCount by remember { mutableIntStateOf(16) }
-    val timeOptions = listOf(4 to 4, 3 to 4, 2 to 4, 6 to 8, 12 to 8); val countOptions = listOf(8, 12, 16, 24, 32)
+    var selectedTs by remember { mutableStateOf(4 to 4) }
+    var template by remember { mutableStateOf(NewChartTemplate.FOUR_BY_TWELVE) }
+    val timeOptions = listOf(4 to 4, 3 to 4, 2 to 4, 6 to 8, 12 to 8)
 
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Nueva partitura") },
@@ -499,35 +473,41 @@ private fun NewBlankSongDialog(
                     OutlinedTextField(style, { style = it }, label = { Text("Estilo") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(bpmText, { bpmText = it.filter { ch -> ch.isDigit() }.take(3) }, label = { Text("BPM") }, singleLine = true, modifier = Modifier.width(90.dp))
                 }
+                Text("Plantilla", style = MaterialTheme.typography.labelMedium)
+                NewChartTemplate.entries.forEach { tpl ->
+                    FilterChip(selected = template == tpl, onClick = { template = tpl }, label = { Text(tpl.label) }, modifier = Modifier.fillMaxWidth())
+                }
                 Text("Compás", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     timeOptions.forEach { ts -> FilterChip(selectedTs == ts, { selectedTs = ts }, { Text("${ts.first}/${ts.second}") }) }
-                }
-                Text("Compases iniciales", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    countOptions.forEach { cnt -> FilterChip(measureCount == cnt, { measureCount = cnt }, { Text("$cnt") }) }
                 }
             }
         },
         confirmButton = {
             Button(enabled = title.isNotBlank(), onClick = {
-                onCreate(title.trim(), composer.trim(), style.trim(), bpmText.toIntOrNull()?.takeIf { it in 30..320 }, selectedTs.first, selectedTs.second, measureCount)
+                onCreate(title.trim(), composer.trim(), style.trim(), bpmText.toIntOrNull()?.takeIf { it in 30..320 },
+                    selectedTs.first, selectedTs.second, template.barsPerLine, template.barsPerLine * template.lineCount)
             }) { Text("Crear") }
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancelar") } }
     )
 }
 
-private fun buildBlankSongXml(title: String, composer: String, style: String, bpm: Int?, beats: Int, beatType: Int, measureCount: Int): String {
+private fun buildBlankSongXml(
+    title: String, composer: String, style: String, bpm: Int?, beats: Int, beatType: Int, barsPerLine: Int, measureCount: Int
+): String {
     val sb = StringBuilder(); val div = 768; val dur = (beats * div * 4) / beatType.coerceAtLeast(1)
     sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""").appendLine("""<score-partwise version="3.1">""")
     sb.appendLine("""  <work><work-title>${escapeXmlText(title)}</work-title></work>""").appendLine("""  <identification>""")
     if (composer.isNotBlank()) sb.appendLine("""    <creator type="composer">${escapeXmlText(composer)}</creator>""")
     if (style.isNotBlank()) sb.appendLine("""    <creator type="lyricist">${escapeXmlText(style)}</creator>""")
-    sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""").appendLine("""  </identification>""")
+    sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""")
+    sb.appendLine("""    <miscellaneous><miscellaneous-field name="bars-per-line">$barsPerLine</miscellaneous-field></miscellaneous>""")
+    sb.appendLine("""  </identification>""")
     sb.appendLine("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""").appendLine("""  <part id="P1">""")
     for (i in 1..measureCount) {
         sb.appendLine("""    <measure number="$i">""")
+        if (i > 1 && (i - 1) % barsPerLine == 0) sb.appendLine("""      <print new-system="yes"/>""")
         if (i == 1) {
             sb.appendLine("""      <attributes><divisions>$div</divisions><key><fifths>0</fifths><mode>major</mode></key><time><beats>$beats</beats><beat-type>$beatType</beat-type></time></attributes>""")
             if (bpm != null) sb.appendLine("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$bpm</per-minute></metronome></direction-type><sound tempo="$bpm"/></direction>""")
