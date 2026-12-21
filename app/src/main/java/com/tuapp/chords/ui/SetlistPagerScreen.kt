@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.MusicXmlParser
+import com.tuapp.chords.parser.MusicXmlWriter
 import com.tuapp.chords.parser.ParsedSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,9 +37,8 @@ fun SetlistPagerScreen(
         val entry = songsInSetlist[page]
         val songEntity = entry.song
         val setlistItem = entry.item
-        var reloadTick by remember(songEntity.id) { mutableIntStateOf(0) }
 
-        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id, key2 = reloadTick) {
+        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
             value = withContext(Dispatchers.IO) {
                 val file = File(songEntity.localXmlPath)
                 if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
@@ -52,14 +52,9 @@ fun SetlistPagerScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else {
             ChordSheetScreen(
-                song = currentParsed,
-                annotations = annotations,
-                measureGrids = measureGrids,
-                settings = settings,
-                initialTransposeSemitones = setlistItem.transposeSemitones,
-                initialTargetFifths = setlistItem.targetFifths,
-                setlistPositionLabel = null,
-                onBack = onBack,
+                song = currentParsed, annotations = annotations, measureGrids = measureGrids, settings = settings,
+                initialTransposeSemitones = setlistItem.transposeSemitones, initialTargetFifths = setlistItem.targetFifths,
+                setlistPositionLabel = null, onBack = onBack,
                 onSaveTranspose = { semitones, fifths ->
                     scope.launch(Dispatchers.IO) { database.setlistDao().updateItemTranspose(setlistItem.id, semitones, fifths) }
                 },
@@ -81,13 +76,10 @@ fun SetlistPagerScreen(
                         database.annotationDao().trimSlotsAbove(songEntity.id, measureNum, slotCount)
                     }
                 },
-                onSaveMetadata = { title, composer, style, bpm, beatUnit, beatDot ->
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            MusicXmlExporter.updateSongMetadataInXml(songEntity.localXmlPath, title, composer, style, bpm, beatUnit, beatDot)
-                            database.songDao().updateSong(songEntity.copy(title = title, composer = composer))
-                        }
-                        reloadTick++
+                onSaveFullSong = { updatedSong ->
+                    scope.launch(Dispatchers.IO) {
+                        MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
+                        database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
                     }
                 },
                 onExportPdf = { shift, fifths -> onExportSongPdf(songEntity, shift, fifths) },
