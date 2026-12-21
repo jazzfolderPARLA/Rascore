@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -45,14 +46,6 @@ import com.tuapp.chords.parser.ParsedSong
 import kotlin.math.abs
 
 val BravuraFontFamily = FontFamily(Font(R.font.bravura_text))
-
-val ModernChordFont = FontFamily(
-    Font(R.font.barlow_condensed_regular, FontWeight.Normal),
-    Font(R.font.barlow_condensed_regular, FontWeight.Medium),
-    Font(R.font.barlow_condensed_bold, FontWeight.SemiBold),
-    Font(R.font.barlow_condensed_bold, FontWeight.Bold)
-)
-
 val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
 
 data class KeyChoice(val label: String, val semitoneFromC: Int, val fifths: Int)
@@ -84,28 +77,18 @@ fun ChordSheetScreen(
     onSaveTranspose: (semitones: Int, targetFifths: Int) -> Unit,
     onSaveAnnotation: (measureNumber: Int, slotIndex: Int, symbol: MusicSymbolType, hasDot: Boolean, hasTie: Boolean) -> Unit,
     onDeleteAnnotation: (measureNumber: Int, slotIndex: Int) -> Unit,
+    onSaveMeasureAnnotations: (measureNumber: Int, slotCount: Int, items: List<MeasureAnnotationEntity>) -> Unit = { _, _, _ -> },
     onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit,
+    onSaveMetadata: (title: String, composer: String, style: String, bpm: Int?, beatUnit: String, beatDot: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onExportPdf: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
     onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
 ) {
     val view = LocalView.current
-    DisposableEffect(view) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
+    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
 
     val context = LocalContext.current
-    val chordTypeface = remember(settings.fontStyle) {
-        val resId = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) {
-            R.font.petaluma_script
-        } else {
-            R.font.barlow_condensed_bold
-        }
-        ResourcesCompat.getFont(context, resId) ?: Typeface.DEFAULT_BOLD
-    }
-    val bravuraTypeface = remember {
-        ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT
-    }
+    val chordTypeface = remember { ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT }
+    val bravuraTypeface = remember { ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT }
 
     var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
     var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
@@ -113,10 +96,21 @@ fun ChordSheetScreen(
     var showControlsBar by remember { mutableStateOf(false) }
     var showTransposeSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showMetronomeSheet by remember { mutableStateOf(false) }
+    var showMetadataDialog by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editingSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    val activeChordFont = if (settings.fontStyle == ChartFontStyle.HANDWRITTEN) HandwrittenChordFont else ModernChordFont
+    // Estado del metrónomo
+    var metPlaying by remember { mutableStateOf(false) }
+    val metBpmState = remember(song.title) { mutableIntStateOf((song.tempo ?: 120).coerceIn(30, 280)) }
+    val metBeatsState = remember(song.title) { mutableIntStateOf(song.beatsPerMeasure.coerceIn(1, 7)) }
+    var metCurrentBeat by remember { mutableIntStateOf(0) }
+
+    MetronomeAudioEffect(isPlaying = metPlaying, bpmState = metBpmState, beatsState = metBeatsState) { beat ->
+        metCurrentBeat = beat
+    }
+
     val isDark = settings.theme == ReadingTheme.DARK_STAGE
     val chartBg = if (isDark) Color(0xFF000000) else Color(0xFFF6F1E7)
     val chartInk = if (isDark) Color(0xFFF3F3F5) else Color(0xFF23201B)
@@ -124,11 +118,14 @@ fun ChordSheetScreen(
     val signColor = if (isDark) Color(0xFFFFD54F) else Color(0xFFC62828)
     val toolBarOrange = Color(0xFFE66000)
 
+    val effectiveShift = transposeSemitones + settings.instrument.semitones
+    val effectiveFifths = applyInstrumentFifths(activeFifths, settings.instrument)
+
     val keyList = if (song.isMinor) MinorKeys else MajorKeys
     val originalKey = remember(song) { keyList.minByOrNull { abs(it.fifths - song.originalFifths) } ?: keyList.first() }
-    val currentKeyLabel = remember(activeFifths, transposeSemitones, song.isMinor) {
-        val targetSemi = ((originalKey.semitoneFromC + transposeSemitones) % 12 + 12) % 12
-        keyList.firstOrNull { it.semitoneFromC == targetSemi && it.fifths == activeFifths }?.label
+    val currentKeyLabel = remember(effectiveFifths, effectiveShift, song.isMinor) {
+        val targetSemi = ((originalKey.semitoneFromC + effectiveShift) % 12 + 12) % 12
+        keyList.firstOrNull { it.semitoneFromC == targetSemi && it.fifths == effectiveFifths }?.label
             ?: keyList.firstOrNull { it.semitoneFromC == targetSemi }?.label
             ?: originalKey.label
     }
@@ -143,44 +140,24 @@ fun ChordSheetScreen(
             .fillMaxSize()
             .background(chartBg)
             .pointerInput(isEditMode) {
-                detectTapGestures(
-                    onTap = {
-                        if (!isEditMode) showControlsBar = !showControlsBar
-                    }
-                )
+                detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar })
             }
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 3.dp, vertical = 2.dp)
+            modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 3.dp, vertical = 2.dp)
         ) {
             val rowCount = measureRows.size.coerceAtLeast(1)
-            val hasMetaRow = song.style.isNotBlank() || song.tempo != null || setlistPositionLabel != null || song.composer.isNotBlank()
+            val hasMetaRow = isEditMode || song.style.isNotBlank() || song.tempo != null || song.composer.isNotBlank()
             val headerEstDp = if (hasMetaRow) 44.dp else 26.dp
 
-            val rowHasTopList = measureRows.map { row ->
-                row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || !it.staffText.isNullOrBlank() }
-            }
-            val rowHasAnnList = measureRows.map { row ->
-                isEditMode || row.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() }
-            }
-            val rowHasBotList = measureRows.map { row ->
-                row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
-            }
+            val rowHasTopList = measureRows.map { row -> row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || !it.staffText.isNullOrBlank() } }
+            val rowHasAnnList = measureRows.map { row -> isEditMode || row.any { annotationsByMeasure[it.number].orEmpty().isNotEmpty() } }
+            val rowHasBotList = measureRows.map { row -> row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() } }
 
             val topBandCount = measureRows.indices.count { rowHasTopList[it] || rowHasAnnList[it] }
             val botCount = rowHasBotList.count { it }
-
-            val compactFixedDp = headerEstDp +
-                (topBandCount * 17 + (rowCount - topBandCount) * 4).dp +
-                (botCount * 17 + (rowCount - botCount) * 2).dp +
-                ((rowCount - 1) * 2).dp + 6.dp
-
-            val compactBarH = (maxHeight - compactFixedDp) / rowCount
-            val useRoomy = compactBarH > 54.dp
+            val compactFixedDp = headerEstDp + (topBandCount * 17 + (rowCount - topBandCount) * 4).dp + (botCount * 17 + (rowCount - botCount) * 2).dp + ((rowCount - 1) * 2).dp + 6.dp
+            val useRoomy = ((maxHeight - compactFixedDp) / rowCount) > 54.dp
 
             val topBandDp = if (useRoomy) 20.dp else 17.dp
             val plainTopDp = if (useRoomy) 6.dp else 4.dp
@@ -188,75 +165,39 @@ fun ChordSheetScreen(
             val plainBottomDp = if (useRoomy) 3.dp else 2.dp
             val rowGapDp = if (useRoomy) 6.dp else 2.dp
 
-            val finalFixedDp = headerEstDp +
-                topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) +
-                bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) +
-                rowGapDp * (rowCount - 1) + 6.dp
-
+            val finalFixedDp = headerEstDp + topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
             val barHeightDp = ((maxHeight - finalFixedDp) / rowCount).coerceIn(30.dp, 62.dp)
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(rowGapDp)
-            ) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(rowGapDp)) {
                 item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(headerEstDp)
-                            .padding(horizontal = 6.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                    val headerMod = if (isEditMode) {
+                        Modifier.fillMaxWidth().height(headerEstDp)
+                            .border(1.dp, toolBarOrange.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            .clickable { showMetadataDialog = true }.padding(horizontal = 6.dp)
+                    } else {
+                        Modifier.fillMaxWidth().height(headerEstDp).padding(horizontal = 6.dp)
+                    }
+                    Column(modifier = headerMod, verticalArrangement = Arrangement.Center) {
                         Text(
-                            text = song.title,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                            color = chartInk,
-                            fontFamily = activeChordFont,
-                            fontSize = 20.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = song.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                            color = chartInk, fontFamily = HandwrittenChordFont, fontSize = 20.sp, lineHeight = 22.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         if (hasMetaRow) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().height(18.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth().height(18.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                     drawIntoCanvas { canvas ->
-                                        val stylePlusSetlist = buildString {
-                                            if (song.style.isNotBlank()) append(song.style)
-                                            if (setlistPositionLabel != null) {
-                                                if (isNotEmpty()) append("  •  ")
-                                                append(setlistPositionLabel)
-                                            }
-                                        }
+                                        val lbl = song.style.ifBlank { if (isEditMode) "Estilo" else "" }
                                         ChordRenderer.drawTempoMark(
-                                            canvas = canvas.nativeCanvas,
-                                            styleText = stylePlusSetlist,
-                                            tempo = song.tempo,
-                                            beatUnit = song.tempoBeatUnit,
-                                            beatDot = song.tempoBeatDot,
-                                            startX = 0f,
-                                            baselineY = size.height * 0.78f,
-                                            textSize = 13.5.sp.toPx(),
-                                            chordTypeface = chordTypeface,
-                                            bravuraTypeface = bravuraTypeface,
-                                            color = chartMuted.toArgb()
+                                            canvas.nativeCanvas, lbl, song.tempo, song.tempoBeatUnit, song.tempoBeatDot,
+                                            0f, size.height * 0.78f, 13.5.sp.toPx(), chordTypeface, bravuraTypeface, chartMuted.toArgb()
                                         )
                                     }
                                 }
-                                if (song.composer.isNotBlank()) {
+                                if (song.composer.isNotBlank() || isEditMode) {
                                     Text(
-                                        song.composer,
-                                        color = chartMuted,
-                                        fontFamily = activeChordFont,
-                                        fontSize = 14.sp,
-                                        lineHeight = 16.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        song.composer.ifBlank { "Autor" }, color = chartMuted, fontFamily = HandwrittenChordFont,
+                                        fontSize = 14.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -268,70 +209,38 @@ fun ChordSheetScreen(
                     val rowHasTop = rowHasTopList[rowIndex]
                     val rowHasAnnotations = rowHasAnnList[rowIndex]
                     val rowHasBottom = rowHasBotList[rowIndex]
-                    val firstMeasure = rowMeasures.firstOrNull()
-                    val gutterTimeSig = firstMeasure?.timeSignatureChange
-                        ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
+                    val gutterTimeSig = rowMeasures.firstOrNull()?.timeSignatureChange ?: if (rowIndex == 0) (song.beatsPerMeasure to song.beatType) else null
                     val colsInRow = maxOf(4, rowMeasures.size)
-
                     val topBarOffsetDp = if (rowHasTop || rowHasAnnotations) topBandDp else plainTopDp
                     val bottomPadDp = if (rowHasBottom) bottomBandDp else plainBottomDp
-                    val rowTotalHeightDp = topBarOffsetDp + barHeightDp + bottomPadDp
 
-                    Row(modifier = Modifier.fillMaxWidth().height(rowTotalHeightDp)) {
+                    Row(modifier = Modifier.fillMaxWidth().height(topBarOffsetDp + barHeightDp + bottomPadDp)) {
                         Canvas(modifier = Modifier.width(20.dp).fillMaxHeight()) {
                             if (gutterTimeSig != null) {
-                                val barTop = topBarOffsetDp.toPx()
-                                val barBot = size.height - bottomPadDp.toPx()
                                 drawIntoCanvas { canvas ->
                                     ChordRenderer.drawTimeSignature(
-                                        canvas = canvas.nativeCanvas,
-                                        beats = gutterTimeSig.first,
-                                        beatType = gutterTimeSig.second,
-                                        centerX = (size.width - 2.dp.toPx()) / 2f,
-                                        barTop = barTop,
-                                        barBot = barBot,
-                                        chordTypeface = chordTypeface,
-                                        color = chartInk.toArgb(),
-                                        maxWidth = size.width - 4.dp.toPx()
+                                        canvas.nativeCanvas, gutterTimeSig.first, gutterTimeSig.second,
+                                        (size.width - 2.dp.toPx()) / 2f, topBarOffsetDp.toPx(), size.height - bottomPadDp.toPx(),
+                                        chordTypeface, chartInk.toArgb(), size.width - 4.dp.toPx()
                                     )
                                 }
                             }
                         }
-
                         for (col in 0 until colsInRow) {
                             val measure = rowMeasures.getOrNull(col)
                             if (measure != null) {
-                                val prevM = rowMeasures.getOrNull(col - 1)
-                                val nextM = rowMeasures.getOrNull(col + 1)
-                                val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
-                                val slots = gridsByMeasure[measure.number] ?: defaultSlots
+                                val prevM = rowMeasures.getOrNull(col - 1); val nextM = rowMeasures.getOrNull(col + 1)
                                 MeasureCell(
-                                    measure = measure,
-                                    isFirstColumn = (col == 0),
-                                    isLastColumn = (col == rowMeasures.lastIndex),
-                                    prevHasRepeatEnd = (prevM?.repeatEnd == true),
-                                    hideTimeSigInside = (col == 0),
-                                    nextHasLeftBar = nextHasLeftBar,
-                                    slotCount = slots,
-                                    reserveTopSpace = rowHasTop,
-                                    reserveAnnSpace = rowHasAnnotations,
-                                    reserveBottomSpace = rowHasBottom,
-                                    barHeightDp = barHeightDp,
-                                    topBandDp = topBandDp,
-                                    plainTopDp = plainTopDp,
-                                    bottomBandDp = bottomBandDp,
-                                    plainBottomDp = plainBottomDp,
-                                    transposeSemitones = transposeSemitones,
-                                    targetFifths = activeFifths,
-                                    annotations = annotationsByMeasure[measure.number].orEmpty(),
-                                    isEditMode = isEditMode,
-                                    chordFont = activeChordFont,
-                                    chordTypeface = chordTypeface,
-                                    bravuraTypeface = bravuraTypeface,
-                                    chartBg = chartBg,
-                                    chartInk = chartInk,
-                                    chartMuted = chartMuted,
-                                    accentColor = signColor,
+                                    measure = measure, isFirstColumn = (col == 0), isLastColumn = (col == rowMeasures.lastIndex),
+                                    prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = (col == 0),
+                                    nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
+                                    slotCount = gridsByMeasure[measure.number] ?: defaultSlots,
+                                    reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
+                                    barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
+                                    transposeSemitones = effectiveShift, targetFifths = effectiveFifths,
+                                    annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
+                                    chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
+                                    chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
                                     onSlotClick = { slotIdx -> if (isEditMode) editingSlot = measure.number to slotIdx },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -341,152 +250,112 @@ fun ChordSheetScreen(
                         }
                     }
                 }
-                if (isEditMode) {
-                    item { Spacer(Modifier.height(48.dp)) }
-                }
+                if (isEditMode) item { Spacer(Modifier.height(48.dp)) }
             }
         }
 
         AnimatedVisibility(
             visible = showControlsBar && !isEditMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
-            Surface(
-                color = toolBarOrange,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(16.dp),
-                shadowElevation = 8.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = Color.White)
-                    }
-                    Text(
-                        text = song.title,
-                        modifier = Modifier.weight(1f),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    TextButton(
-                        onClick = { showTransposeSheet = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
-                    ) {
-                        Text(
-                            text = "\uE260\uE262",
-                            fontFamily = BravuraFontFamily,
-                            fontSize = 18.sp,
-                            color = Color.White
-                        )
+            Surface(color = toolBarOrange, contentColor = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White) }
+                    Text(song.title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { showTransposeSheet = true }, contentPadding = PaddingValues(horizontal = 6.dp), colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("\uE262", fontFamily = BravuraFontFamily, fontSize = 12.sp, lineHeight = 11.sp, color = Color.White)
+                            Text("\uE260", fontFamily = BravuraFontFamily, fontSize = 12.sp, lineHeight = 11.sp, color = Color.White)
+                        }
                         Spacer(Modifier.width(4.dp))
                         Text(currentKeyLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
-                    IconButton(onClick = {
-                        showControlsBar = false
-                        isEditMode = true
-                    }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Modo edición", tint = Color.White)
+                    IconButton(onClick = { showMetronomeSheet = true }) {
+                        MetronomeIcon(color = if (metPlaying) Color(0xFFFFEE58) else Color.White)
+                    }
+                    IconButton(onClick = { showControlsBar = false; isEditMode = true }) {
+                        Icon(Icons.Default.Edit, "Modo edición", tint = Color.White)
                     }
                     IconButton(onClick = { showExportSheet = true }) {
-                        Icon(Icons.Default.Share, contentDescription = "Exportar", tint = Color.White)
+                        Icon(Icons.Default.Share, "Exportar", tint = Color.White)
                     }
                 }
             }
         }
 
         if (isEditMode) {
-            Surface(
-                color = toolBarOrange,
-                contentColor = Color.White,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            ) {
+            Surface(color = toolBarOrange, contentColor = Color.White, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Modo Edición: toca arriba de un compás", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                    IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = Color.White)
-                    }
+                    Text("Modo Edición: toca cabecera o arriba de un compás", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 12.5.sp)
+                    IconButton(onClick = { isEditMode = false }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Cerrar", tint = Color.White) }
                 }
             }
         }
     }
 
+    if (showMetronomeSheet) {
+        MetronomeSheet(
+            isPlaying = metPlaying,
+            bpm = metBpmState.intValue,
+            beatsPerCycle = metBeatsState.intValue,
+            currentBeat = metCurrentBeat,
+            onTogglePlay = { metPlaying = !metPlaying },
+            onChangeBpm = { metBpmState.intValue = it },
+            onChangeBeats = { metBeatsState.intValue = it },
+            onDismiss = { showMetronomeSheet = false }
+        )
+    }
+
+    if (showMetadataDialog) {
+        SongMetadataDialog(
+            initialTitle = song.title, initialComposer = song.composer, initialStyle = song.style,
+            initialTempo = song.tempo, initialBeatUnit = song.tempoBeatUnit, initialBeatDot = song.tempoBeatDot,
+            onDismiss = { showMetadataDialog = false },
+            onSave = { t, c, s, bpm, unit, dot ->
+                showMetadataDialog = false
+                onSaveMetadata(t, c, s, bpm, unit, dot)
+            }
+        )
+    }
+
     if (showTransposeSheet) {
         TransposeBottomSheet(
-            keys = keyList,
-            originalKey = originalKey,
-            activeKeyLabel = currentKeyLabel,
+            keys = keyList, originalKey = originalKey, activeKeyLabel = currentKeyLabel,
             onSelectKey = { chosen ->
-                val shift = ((chosen.semitoneFromC - originalKey.semitoneFromC) % 12 + 12) % 12
-                transposeSemitones = shift; activeFifths = chosen.fifths
-                onSaveTranspose(shift, chosen.fifths); showTransposeSheet = false
+                val targetConcertSemi = ((chosen.semitoneFromC - settings.instrument.semitones) % 12 + 12) % 12
+                val shift = ((targetConcertSemi - originalKey.semitoneFromC) % 12 + 12) % 12
+                val baseF = ((chosen.fifths - settings.instrument.fifthsShift + 6) % 12 + 12) % 12 - 6
+                transposeSemitones = shift; activeFifths = baseF
+                onSaveTranspose(shift, baseF); showTransposeSheet = false
             },
-            onResetOriginal = {
-                transposeSemitones = 0; activeFifths = song.originalFifths
-                onSaveTranspose(0, song.originalFifths); showTransposeSheet = false
-            },
+            onResetOriginal = { transposeSemitones = 0; activeFifths = song.originalFifths; onSaveTranspose(0, song.originalFifths); showTransposeSheet = false },
             onDismiss = { showTransposeSheet = false }
         )
     }
 
     if (showExportSheet) {
         ModalBottomSheet(onDismissRequest = { showExportSheet = false }) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text("Exportar ${song.title} ($currentKeyLabel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem(
-                    headlineContent = { Text("Exportar como PDF") },
-                    leadingContent = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        showExportSheet = false
-                        onExportPdf(transposeSemitones, activeFifths)
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("Exportar como MusicXML (.musicxml)") },
-                    leadingContent = { Icon(Icons.Default.Code, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        showExportSheet = false
-                        onExportXml(transposeSemitones, activeFifths)
-                    }
-                )
+                ListItem({ Text("Exportar como PDF") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) },
+                    modifier = Modifier.clickable { showExportSheet = false; onExportPdf(transposeSemitones, activeFifths) })
+                ListItem({ Text("Exportar como MusicXML (.musicxml)") }, leadingContent = { Icon(Icons.Default.Code, null) },
+                    modifier = Modifier.clickable { showExportSheet = false; onExportXml(transposeSemitones, activeFifths) })
             }
         }
     }
 
     editingSlot?.let { (measureNum, slotIdx) ->
         val currentSlots = gridsByMeasure[measureNum] ?: defaultSlots
-        val measureAnns = annotationsByMeasure[measureNum].orEmpty()
         AnnotationPickerSheet(
-            measureNumber = measureNum,
-            initialSlotIndex = slotIdx,
-            currentSlotCount = currentSlots,
-            annotationsInMeasure = measureAnns,
-            onChangeSlotCount = { newCount -> onChangeMeasureSlots(measureNum, newCount) },
-            onConfirm = { targetSlot, symbol, hasDot, hasTie ->
-                onSaveAnnotation(measureNum, targetSlot, symbol, hasDot, hasTie)
-                editingSlot = null
-            },
-            onDelete = { targetSlot ->
-                onDeleteAnnotation(measureNum, targetSlot)
+            measureNumber = measureNum, initialSlotIndex = slotIdx, currentSlotCount = currentSlots,
+            annotationsInMeasure = annotationsByMeasure[measureNum].orEmpty(),
+            onSaveAll = { newCount, items ->
+                onSaveMeasureAnnotations(measureNum, newCount, items)
                 editingSlot = null
             },
             onDismiss = { editingSlot = null }
@@ -495,8 +364,7 @@ fun ChordSheetScreen(
 }
 
 private fun buildMeasureRows(measures: List<ParsedMeasure>): List<List<ParsedMeasure>> {
-    val rows = mutableListOf<List<ParsedMeasure>>()
-    var current = mutableListOf<ParsedMeasure>()
+    val rows = mutableListOf<List<ParsedMeasure>>(); var current = mutableListOf<ParsedMeasure>()
     for (m in measures) {
         if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
         current.add(m)
