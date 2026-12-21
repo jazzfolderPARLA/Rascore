@@ -99,7 +99,7 @@ object IRealHtmlParser {
     )
 
     private fun parseProgressionToBars(raw: String): List<IRealBar> {
-        val norm = raw.replace("XyQ", "   ").replace("Kcl", "| x ").replace("LZ", "|")
+        val norm = raw.replace("XyQ", "   ").replace("Kcl", "| x ").replace("LZ", "|").replace(",", " ")
         val bars = mutableListOf<IRealBar>()
         var cur = IRealBar(); var hasOpen = false
         val tokBuf = StringBuilder()
@@ -214,16 +214,12 @@ object IRealHtmlParser {
             }
         }
 
-        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        sb.appendLine("""<score-partwise version="3.1">""")
-        sb.appendLine("""  <work><work-title>${escapeXml(title)}</work-title></work>""")
-        sb.appendLine("""  <identification>""")
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""").appendLine("""<score-partwise version="3.1">""")
+        sb.appendLine("""  <work><work-title>${escapeXml(title)}</work-title></work>""").appendLine("""  <identification>""")
         if (composer.isNotBlank()) sb.appendLine("""    <creator type="composer">${escapeXml(composer)}</creator>""")
         if (style.isNotBlank()) sb.appendLine("""    <creator type="lyricist">${escapeXml(style)}</creator>""")
-        sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""")
-        sb.appendLine("""  </identification>""")
-        sb.appendLine("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""")
-        sb.appendLine("""  <part id="P1">""")
+        sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""").appendLine("""  </identification>""")
+        sb.appendLine("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""").appendLine("""  <part id="P1">""")
 
         bars.forEachIndexed { idx, b ->
             sb.appendLine("""    <measure number="${idx + 1}">""")
@@ -283,7 +279,7 @@ object IRealHtmlParser {
     }
 
     private fun chordStringToHarmonyXml(raw: String): String? {
-        val parts = raw.split("/", limit = 2)
+        val parts = raw.replace(",", "").trim().split("/", limit = 2)
         val m = Regex("^([A-G])([#b]?)(.*)$").find(parts[0]) ?: return null
         val alter = when (m.groupValues[2]) { "#" -> 1; "b" -> -1; else -> 0 }
         val qual = normalizeQuality(m.groupValues[3])
