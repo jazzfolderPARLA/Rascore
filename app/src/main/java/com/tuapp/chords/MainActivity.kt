@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,7 +34,7 @@ import java.util.Locale
 sealed interface AppRoute {
     data object Home : AppRoute
     data object Settings : AppRoute
-    data class SingleSong(val song: SongEntity) : AppRoute
+    data class LibraryPager(val orderedSongs: List<SongEntity>, val initialIndex: Int) : AppRoute
     data class SetlistDetail(val setlistId: Long) : AppRoute
     data class SetlistPager(val setlistId: Long, val orderedSongs: List<SetlistSongDetail>, val initialIndex: Int) : AppRoute
 }
@@ -91,8 +93,7 @@ class MainActivity : ComponentActivity() {
                         val bytes = assets.open("example.musicxml").readBytes()
                         val (parsed, plainXml) = MusicXmlParser.parseFromBytes(bytes, "example.musicxml")
                         val songsDir = File(filesDir, "songs").apply { mkdirs() }
-                        val localFile = File(songsDir, "seed_example.musicxml")
-                        localFile.writeText(plainXml)
+                        val localFile = File(songsDir, "seed_example.musicxml").apply { writeText(plainXml) }
                         val existing = database.songDao().observeAllSongs().first().find { it.title == "example" }
                         if (existing == null) {
                             database.songDao().insertSong(
@@ -118,7 +119,8 @@ class MainActivity : ComponentActivity() {
                         isBusy = true
                         scope.launch {
                             val res = importManager.importDocuments(uris); isBusy = false
-                            Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones", Toast.LENGTH_LONG).show()
+                            val msg = if (res.setlistsImported > 0) "Importadas ${res.songsImported} canciones y ${res.setlistsImported} setlist(s)" else "Importadas ${res.songsImported} canciones"
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -137,7 +139,7 @@ class MainActivity : ComponentActivity() {
                                 is ExportRequest.SetlistPdf -> (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map { PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths) }
                                 else -> emptyList()
                             }
-                            val res = PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.fontStyle, outUri)
+                            val res = PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
                             isBusy = false
                             Toast.makeText(this@MainActivity, if (res.isSuccess) "PDF exportado" else "Error PDF: ${res.exceptionOrNull()?.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
@@ -149,7 +151,7 @@ class MainActivity : ComponentActivity() {
                     if (outUri != null && req is ExportRequest.SongXml) {
                         isBusy = true
                         scope.launch {
-                            val res = MusicXmlExporter.exportSongAsMusicXml(this@MainActivity, req.song, req.shift, req.fifths, outUri)
+                            val res = MusicXmlExporter.exportSongAsMusicXml(this@MainActivity, req.song, req.shift, req.fifths, settings.instrument, outUri)
                             isBusy = false
                             Toast.makeText(this@MainActivity, if (res.isSuccess) "MusicXML exportado" else "Error XML: ${res.exceptionOrNull()?.localizedMessage}", Toast.LENGTH_SHORT).show()
                         }
@@ -162,7 +164,7 @@ class MainActivity : ComponentActivity() {
                         isBusy = true
                         scope.launch {
                             val res = when (req) {
-                                is ExportRequest.SetlistXmlZip -> MusicXmlExporter.exportSetlistSongsAsMusicXmlZip(this@MainActivity, req.items ?: resolveOrderedSetlistItems(database, req.setlist), outUri)
+                                is ExportRequest.SetlistXmlZip -> MusicXmlExporter.exportSetlistSongsAsMusicXmlZip(this@MainActivity, req.items ?: resolveOrderedSetlistItems(database, req.setlist), settings.instrument, outUri)
                                 is ExportRequest.SetlistBundle -> SetlistExporter.exportSetlistToZip(this@MainActivity, database, req.setlist, req.items ?: resolveOrderedSetlistItems(database, req.setlist), outUri)
                                 else -> Result.success(Unit)
                             }
@@ -200,17 +202,19 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = currentRoute != AppRoute.Home) {
                     currentRoute = when (val route = currentRoute) {
                         is AppRoute.SetlistPager -> AppRoute.SetlistDetail(route.setlistId)
-                        is AppRoute.SetlistDetail, is AppRoute.SingleSong, AppRoute.Settings -> AppRoute.Home
+                        is AppRoute.SetlistDetail, is AppRoute.LibraryPager, AppRoute.Settings -> AppRoute.Home
                         AppRoute.Home -> AppRoute.Home
                     }
                 }
 
                 when (val route = currentRoute) {
                     AppRoute.Home -> HomeScreen(
-                        database = database, isImporting = isBusy,
-                        onOpenSong = { currentRoute = AppRoute.SingleSong(it) },
+                        database = database, settings = settings, isImporting = isBusy,
+                        onOpenSongAtIndex = { list, idx -> currentRoute = AppRoute.LibraryPager(list, idx) },
                         onOpenSetlist = { currentRoute = AppRoute.SetlistDetail(it.id) },
                         onOpenSettings = { currentRoute = AppRoute.Settings },
+                        onSongsSortChange = { settingsStore.setSongsSortMode(it) },
+                        onSetlistsSortChange = { settingsStore.setSetlistsSortMode(it) },
                         onImportFilesClick = { openFilesLauncher.launch(arrayOf("*/*")) },
                         onImportFolderClick = { openFolderLauncher.launch(null) },
                         onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
@@ -224,7 +228,7 @@ class MainActivity : ComponentActivity() {
                         settings = settings, isBackingUp = isBusy,
                         onBack = { currentRoute = AppRoute.Home },
                         onSelectTheme = { settingsStore.setTheme(it) },
-                        onSelectFont = { settingsStore.setFontStyle(it) },
+                        onSelectInstrument = { settingsStore.setInstrument(it) },
                         onCreateBackupClick = {
                             val stamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
                             createBackupLauncher.launch("RaScore_Backup_$stamp.zip")
@@ -232,19 +236,11 @@ class MainActivity : ComponentActivity() {
                         onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) }
                     )
 
-                    is AppRoute.SingleSong -> SingleSongViewer(
-                        songEntity = route.song,
-                        database = database,
-                        settings = settings,
-                        onBack = { currentRoute = AppRoute.Home },
-                        onExportPdf = { shift, fifths ->
-                            pendingExport = ExportRequest.SongPdf(route.song, shift, fifths)
-                            exportPdfLauncher.launch("${safeFile(route.song.title)}.pdf")
-                        },
-                        onExportXml = { shift, fifths ->
-                            pendingExport = ExportRequest.SongXml(route.song, shift, fifths)
-                            exportXmlLauncher.launch("${safeFile(route.song.title)}.musicxml")
-                        }
+                    is AppRoute.LibraryPager -> LibraryPagerViewer(
+                        songs = route.orderedSongs, initialIndex = route.initialIndex,
+                        database = database, settings = settings, onBack = { currentRoute = AppRoute.Home },
+                        onExportPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                        onExportXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
                     )
 
                     is AppRoute.SetlistDetail -> SetlistDetailScreen(
@@ -260,14 +256,8 @@ class MainActivity : ComponentActivity() {
                     is AppRoute.SetlistPager -> SetlistPagerScreen(
                         songsInSetlist = route.orderedSongs, initialSongIndex = route.initialIndex,
                         database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) },
-                        onExportSongPdf = { s, shift, fifths ->
-                            pendingExport = ExportRequest.SongPdf(s, shift, fifths)
-                            exportPdfLauncher.launch("${safeFile(s.title)}.pdf")
-                        },
-                        onExportSongXml = { s, shift, fifths ->
-                            pendingExport = ExportRequest.SongXml(s, shift, fifths)
-                            exportXmlLauncher.launch("${safeFile(s.title)}.musicxml")
-                        }
+                        onExportSongPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                        onExportSongXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
                     )
                 }
 
@@ -303,55 +293,78 @@ class MainActivity : ComponentActivity() {
 
 private suspend fun resolveOrderedSetlistItems(database: AppDatabase, setlist: SetlistEntity): List<SetlistSongDetail> {
     val raw = database.setlistDao().observeSetlistItems(setlist.id).first()
-    return if (setlist.sortMode == SetlistSortMode.ALPHABETICAL) {
-        val collator = Collator.getInstance(Locale("es", "ES"))
-        raw.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
-    } else {
-        raw.sortedBy { it.item.customOrderIndex }
+    val collator = Collator.getInstance(Locale("es", "ES"))
+    return when (setlist.sortMode) {
+        SetlistSortMode.ALPHABETICAL -> raw.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
+        SetlistSortMode.ALPHABETICAL_DESC -> raw.sortedWith { a, b -> collator.compare(b.song.title, a.song.title) }
+        SetlistSortMode.CUSTOM -> raw.sortedBy { it.item.customOrderIndex }
     }
 }
 
 @Composable
-private fun SingleSongViewer(
-    songEntity: SongEntity,
+private fun LibraryPagerViewer(
+    songs: List<SongEntity>,
+    initialIndex: Int,
     database: AppDatabase,
     settings: AppSettings,
     onBack: () -> Unit,
-    onExportPdf: (Int, Int) -> Unit,
-    onExportXml: (Int, Int) -> Unit
+    onExportPdf: (SongEntity, Int, Int) -> Unit,
+    onExportXml: (SongEntity, Int, Int) -> Unit
 ) {
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0)), pageCount = { songs.size })
     val scope = rememberCoroutineScope()
-    val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
-        value = withContext(Dispatchers.IO) {
-            val file = File(songEntity.localXmlPath)
-            if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
-        }
-    }
-    val annotations by database.annotationDao().observeAnnotationsForSong(songEntity.id).collectAsState(initial = emptyList())
-    val measureGrids by database.measureGridDao().observeGridsForSong(songEntity.id).collectAsState(initial = emptyList())
 
-    val current = parsedSong
-    if (current == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    } else {
-        ChordSheetScreen(
-            song = current, annotations = annotations, measureGrids = measureGrids, settings = settings,
-            initialTransposeSemitones = 0, initialTargetFifths = songEntity.originalFifths, onBack = onBack,
-            onSaveTranspose = { _, _ -> },
-            onSaveAnnotation = { mNum, slotIdx, sym, hasDot, hasTie ->
-                scope.launch(Dispatchers.IO) { database.annotationDao().upsertAnnotation(songEntity.id, mNum, slotIdx, sym, hasDot, hasTie) }
-            },
-            onDeleteAnnotation = { mNum, slotIdx ->
-                scope.launch(Dispatchers.IO) { database.annotationDao().deleteSlot(songEntity.id, mNum, slotIdx) }
-            },
-            onChangeMeasureSlots = { mNum, count ->
-                scope.launch(Dispatchers.IO) {
-                    database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, count))
-                    database.annotationDao().trimSlotsAbove(songEntity.id, mNum, count)
-                }
-            },
-            onExportPdf = onExportPdf,
-            onExportXml = onExportXml
-        )
+    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+        val songEntity = songs[page]
+        var reloadTick by remember(songEntity.id) { mutableIntStateOf(0) }
+        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id, key2 = reloadTick) {
+            value = withContext(Dispatchers.IO) {
+                val file = File(songEntity.localXmlPath)
+                if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
+            }
+        }
+        val annotations by database.annotationDao().observeAnnotationsForSong(songEntity.id).collectAsState(initial = emptyList())
+        val measureGrids by database.measureGridDao().observeGridsForSong(songEntity.id).collectAsState(initial = emptyList())
+
+        val current = parsedSong
+        if (current == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            ChordSheetScreen(
+                song = current, annotations = annotations, measureGrids = measureGrids, settings = settings,
+                initialTransposeSemitones = 0, initialTargetFifths = songEntity.originalFifths,
+                setlistPositionLabel = null, onBack = onBack,
+                onSaveTranspose = { _, _ -> },
+                onSaveAnnotation = { mNum, slotIdx, sym, hasDot, hasTie ->
+                    scope.launch(Dispatchers.IO) { database.annotationDao().upsertAnnotation(songEntity.id, mNum, slotIdx, sym, hasDot, hasTie) }
+                },
+                onDeleteAnnotation = { mNum, slotIdx ->
+                    scope.launch(Dispatchers.IO) { database.annotationDao().deleteSlot(songEntity.id, mNum, slotIdx) }
+                },
+                onSaveMeasureAnnotations = { mNum, slotCount, items ->
+                    scope.launch(Dispatchers.IO) {
+                        database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, slotCount))
+                        database.annotationDao().replaceMeasureAnnotations(songEntity.id, mNum, items)
+                    }
+                },
+                onChangeMeasureSlots = { mNum, count ->
+                    scope.launch(Dispatchers.IO) {
+                        database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, count))
+                        database.annotationDao().trimSlotsAbove(songEntity.id, mNum, count)
+                    }
+                },
+                onSaveMetadata = { title, composer, style, bpm, beatUnit, beatDot ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            MusicXmlExporter.updateSongMetadataInXml(songEntity.localXmlPath, title, composer, style, bpm, beatUnit, beatDot)
+                            database.songDao().updateSong(songEntity.copy(title = title, composer = composer))
+                        }
+                        reloadTick++
+                    }
+                },
+                onExportPdf = { shift, fifths -> onExportPdf(songEntity, shift, fifths) },
+                onExportXml = { shift, fifths -> onExportXml(songEntity, shift, fifths) }
+            )
+        }
     }
 }
