@@ -1,18 +1,25 @@
 package com.tuapp.chords.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,35 +28,54 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.MusicXmlParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.Collator
+import java.text.Normalizer
+import java.util.Locale
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
-    database: AppDatabase, isImporting: Boolean,
-    onOpenSong: (SongEntity) -> Unit, onOpenSetlist: (SetlistEntity) -> Unit, onOpenSettings: () -> Unit,
-    onImportFilesClick: () -> Unit, onImportFolderClick: () -> Unit,
-    onExportSongPdf: (SongEntity) -> Unit, onExportSongXml: (SongEntity) -> Unit,
-    onExportSetlistPdf: (SetlistEntity) -> Unit, onExportSetlistXmlZip: (SetlistEntity) -> Unit, onExportSetlistBundle: (SetlistEntity) -> Unit
+    database: AppDatabase,
+    settings: AppSettings,
+    isImporting: Boolean,
+    onOpenSongAtIndex: (orderedSongs: List<SongEntity>, index: Int) -> Unit,
+    onOpenSetlist: (SetlistEntity) -> Unit,
+    onOpenSettings: () -> Unit,
+    onSongsSortChange: (SetlistSortMode) -> Unit,
+    onSetlistsSortChange: (SetlistSortMode) -> Unit,
+    onImportFilesClick: () -> Unit,
+    onImportFolderClick: () -> Unit,
+    onExportSongPdf: (SongEntity) -> Unit,
+    onExportSongXml: (SongEntity) -> Unit,
+    onExportSetlistPdf: (SetlistEntity) -> Unit,
+    onExportSetlistXmlZip: (SetlistEntity) -> Unit,
+    onExportSetlistBundle: (SetlistEntity) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCreateSetlistDialog by remember { mutableStateOf(false) }
     var showBibliotecaPlusSheet by remember { mutableStateOf(false) }
     var showNewSongDialog by remember { mutableStateOf(false) }
     var showImportOptionsSheet by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var longPressedSong by remember { mutableStateOf<SongEntity?>(null) }
     var longPressedSetlist by remember { mutableStateOf<SetlistEntity?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var activeScrubLetter by remember { mutableStateOf<Char?>(null) }
 
     val context = LocalContext.current
     val appIconBitmap = remember(context) {
@@ -59,12 +85,33 @@ fun HomeScreen(
             d.setBounds(0, 0, 96, 96); d.draw(AndroidCanvas(bmp)); bmp.asImageBitmap()
         }.getOrNull()
     }
+
     val songs by database.songDao().observeAllSongs().collectAsState(initial = emptyList())
     val setlists by database.setlistDao().observeAllSetlists().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
-    val filteredSongs = remember(songs, searchQuery) {
-        if (searchQuery.isBlank()) songs
-        else songs.filter { it.title.contains(searchQuery, true) || it.composer.contains(searchQuery, true) }
+    val libraryListState = rememberLazyListState()
+
+    val orderedSetlists = remember(setlists, settings.setlistsSortMode) {
+        val collator = Collator.getInstance(Locale("es", "ES"))
+        when (settings.setlistsSortMode) {
+            SetlistSortMode.ALPHABETICAL -> setlists.sortedWith { a, b -> collator.compare(a.name, b.name) }
+            SetlistSortMode.ALPHABETICAL_DESC -> setlists.sortedWith { a, b -> collator.compare(b.name, a.name) }
+            SetlistSortMode.CUSTOM -> setlists.sortedBy { it.customOrderIndex }
+        }
+    }
+
+    val orderedSongs = remember(songs, settings.songsSortMode) {
+        val collator = Collator.getInstance(Locale("es", "ES"))
+        when (settings.songsSortMode) {
+            SetlistSortMode.ALPHABETICAL -> songs.sortedWith { a, b -> collator.compare(a.title, b.title) }
+            SetlistSortMode.ALPHABETICAL_DESC -> songs.sortedWith { a, b -> collator.compare(b.title, a.title) }
+            SetlistSortMode.CUSTOM -> songs.sortedBy { it.customOrderIndex }
+        }
+    }
+
+    val filteredSongs = remember(orderedSongs, searchQuery) {
+        if (searchQuery.isBlank()) orderedSongs
+        else orderedSongs.filter { it.title.contains(searchQuery, true) || it.composer.contains(searchQuery, true) }
     }
 
     Scaffold(
@@ -98,48 +145,141 @@ fun HomeScreen(
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Setlists (${setlists.size})") }, icon = { Icon(Icons.Default.QueueMusic, null) })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Biblioteca (${songs.size})") }, icon = { Icon(Icons.Default.MusicNote, null) })
             }
-            if (selectedTab == 0) {
-                if (setlists.isEmpty()) {
-                    EmptyStateBox("Aún no tienes setlists.\nCrea uno con '+' o importa un .zip / .html / carpeta desde Biblioteca.")
-                } else {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(setlists, key = { it.id }) { setlist ->
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Row(
-                                    Modifier.fillMaxWidth().combinedClickable(onClick = { onOpenSetlist(setlist) }, onLongClick = { longPressedSetlist = setlist }).padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(setlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(if (setlist.sortMode == SetlistSortMode.ALPHABETICAL) "Orden alfabético (A-Z)" else "Orden personalizado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (selectedTab == 0) {
+                    if (orderedSetlists.isEmpty()) {
+                        EmptyStateBox("Aún no tienes setlists.\nCrea uno con '+' o importa un .zip / .html / carpeta desde Biblioteca.")
+                    } else {
+                        val isManualSetlists = settings.setlistsSortMode == SetlistSortMode.CUSTOM
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(orderedSetlists, key = { _, sl -> sl.id }) { idx, setlist ->
+                                ElevatedCard(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().combinedClickable(onClick = { onOpenSetlist(setlist) }, onLongClick = { longPressedSetlist = setlist }).padding(horizontal = 16.dp, vertical = 14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(setlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                when (setlist.sortMode) {
+                                                    SetlistSortMode.ALPHABETICAL -> "Orden A-Z"
+                                                    SetlistSortMode.ALPHABETICAL_DESC -> "Orden Z-A"
+                                                    SetlistSortMode.CUSTOM -> "Orden personalizado"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isManualSetlists) {
+                                            IconButton(enabled = idx > 0, onClick = { scope.launch(Dispatchers.IO) { swapSetlistsOrder(database, orderedSetlists, idx, idx - 1) } }) {
+                                                Icon(Icons.Default.KeyboardArrowUp, "Subir")
+                                            }
+                                            IconButton(enabled = idx < orderedSetlists.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapSetlistsOrder(database, orderedSetlists, idx, idx + 1) } }) {
+                                                Icon(Icons.Default.KeyboardArrowDown, "Bajar")
+                                            }
+                                        }
+                                        Icon(Icons.Default.MoreVert, "Opciones", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { longPressedSetlist = setlist })
                                     }
-                                    Icon(Icons.Default.MoreVert, "Opciones", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { longPressedSetlist = setlist })
+                                }
+                            }
+                            item { Spacer(Modifier.height(84.dp)) }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        OutlinedTextField(
+                            value = searchQuery, onValueChange = { searchQuery = it },
+                            placeholder = { Text("Buscar por título o compositor...") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                        if (filteredSongs.isEmpty()) {
+                            EmptyStateBox("No hay canciones.\nPulsa '+' para crear una partitura nueva o importar (.musicxml, .mxl, .html, carpetas o .zip).")
+                        } else {
+                            val isManualSongs = settings.songsSortMode == SetlistSortMode.CUSTOM
+                            val showAlphaRail = filteredSongs.size >= 10 && !isManualSongs
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                LazyColumn(
+                                    state = libraryListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = if (showAlphaRail) 30.dp else 12.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    itemsIndexed(filteredSongs, key = { _, song -> song.id }) { idx, song ->
+                                        ListItem(
+                                            headlineContent = { Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            supportingContent = if (song.composer.isNotBlank()) { { Text(song.composer, maxLines = 1) } } else null,
+                                            leadingContent = { Icon(Icons.Default.Description, null) },
+                                            trailingContent = if (isManualSongs) {
+                                                {
+                                                    Row {
+                                                        IconButton(enabled = idx > 0, onClick = { scope.launch(Dispatchers.IO) { swapSongsOrder(database, orderedSongs, orderedSongs.indexOf(song), orderedSongs.indexOf(song) - 1) } }) {
+                                                            Icon(Icons.Default.KeyboardArrowUp, "Subir")
+                                                        }
+                                                        IconButton(enabled = idx < orderedSongs.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapSongsOrder(database, orderedSongs, orderedSongs.indexOf(song), orderedSongs.indexOf(song) + 1) } }) {
+                                                            Icon(Icons.Default.KeyboardArrowDown, "Bajar")
+                                                        }
+                                                    }
+                                                }
+                                            } else null,
+                                            modifier = Modifier.combinedClickable(onClick = { onOpenSongAtIndex(filteredSongs, idx) }, onLongClick = { longPressedSong = song })
+                                        )
+                                        HorizontalDivider()
+                                    }
+                                    item { Spacer(Modifier.height(84.dp)) }
+                                }
+
+                                if (showAlphaRail) {
+                                    AlphabetFastScroller(
+                                        descending = settings.songsSortMode == SetlistSortMode.ALPHABETICAL_DESC,
+                                        onSelectLetter = { letter ->
+                                            activeScrubLetter = letter
+                                            val targetIdx = findSongIndexForLetter(filteredSongs, letter, settings.songsSortMode == SetlistSortMode.ALPHABETICAL_DESC)
+                                            if (targetIdx >= 0) scope.launch { libraryListState.scrollToItem(targetIdx) }
+                                        },
+                                        onRelease = { activeScrubLetter = null },
+                                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp, top = 4.dp, bottom = 78.dp)
+                                    )
+                                }
+
+                                activeScrubLetter?.let { ch ->
+                                    Box(
+                                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 42.dp).size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("$ch", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
-                        item { Spacer(Modifier.height(72.dp)) }
                     }
                 }
-            } else {
-                OutlinedTextField(
-                    value = searchQuery, onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar por título o compositor...") }, leadingIcon = { Icon(Icons.Default.Search, null) },
-                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-                if (filteredSongs.isEmpty()) {
-                    EmptyStateBox("No hay canciones.\nPulsa '+' para crear una partitura nueva o importar (.musicxml, .mxl, .html, carpetas o .zip).")
-                } else {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                        items(filteredSongs, key = { it.id }) { song ->
-                            ListItem(
-                                headlineContent = { Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = if (song.composer.isNotBlank()) { { Text(song.composer, maxLines = 1) } } else null,
-                                leadingContent = { Icon(Icons.Default.Description, null) },
-                                modifier = Modifier.combinedClickable(onClick = { onOpenSong(song) }, onLongClick = { longPressedSong = song })
-                            )
-                            HorizontalDivider()
-                        }
-                        item { Spacer(Modifier.height(72.dp)) }
+
+                // Botón único abajo a la izquierda para desplegar ordenación
+                val activeMode = if (selectedTab == 0) settings.setlistsSortMode else settings.songsSortMode
+                Box(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    FilledTonalButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when (activeMode) {
+                                SetlistSortMode.ALPHABETICAL -> "Alfabético ↑"
+                                SetlistSortMode.ALPHABETICAL_DESC -> "Alfabético ↓"
+                                SetlistSortMode.CUSTOM -> "Manual"
+                            }
+                        )
+                    }
+                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                        DropdownMenuItem(text = { Text("Manual") }, onClick = {
+                            showSortMenu = false
+                            if (selectedTab == 0) onSetlistsSortChange(SetlistSortMode.CUSTOM) else onSongsSortChange(SetlistSortMode.CUSTOM)
+                        })
+                        DropdownMenuItem(text = { Text("Alfabético ↑") }, onClick = {
+                            showSortMenu = false
+                            if (selectedTab == 0) onSetlistsSortChange(SetlistSortMode.ALPHABETICAL) else onSongsSortChange(SetlistSortMode.ALPHABETICAL)
+                        })
+                        DropdownMenuItem(text = { Text("Alfabético ↓") }, onClick = {
+                            showSortMenu = false
+                            if (selectedTab == 0) onSetlistsSortChange(SetlistSortMode.ALPHABETICAL_DESC) else onSongsSortChange(SetlistSortMode.ALPHABETICAL_DESC)
+                        })
                     }
                 }
             }
@@ -153,7 +293,13 @@ fun HomeScreen(
             text = { OutlinedTextField(name, { name = it }, label = { Text("Nombre (ej. Repertorio Verano)") }, singleLine = true) },
             confirmButton = {
                 Button(onClick = {
-                    if (name.isNotBlank()) { scope.launch(Dispatchers.IO) { database.setlistDao().insertSetlist(SetlistEntity(name = name.trim())) }; showCreateSetlistDialog = false }
+                    if (name.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            val nextIdx = database.setlistDao().getNextSetlistOrderIndex()
+                            database.setlistDao().insertSetlist(SetlistEntity(name = name.trim(), customOrderIndex = nextIdx))
+                        }
+                        showCreateSetlistDialog = false
+                    }
                 }) { Text("Crear") }
             },
             dismissButton = { TextButton({ showCreateSetlistDialog = false }) { Text("Cancelar") } }
@@ -181,10 +327,11 @@ fun HomeScreen(
                     val parsed = MusicXmlParser.parseFromBytes(xml.toByteArray(Charsets.UTF_8), "$title.musicxml").first
                     val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
                     val localFile = File(songsDir, "${UUID.randomUUID()}.musicxml").apply { writeText(xml) }
-                    val entity = SongEntity(title = parsed.title, composer = parsed.composer, originalFifths = parsed.originalFifths, isMinor = parsed.isMinor, localXmlPath = localFile.absolutePath)
+                    val nextIdx = database.songDao().getNextSongOrderIndex()
+                    val entity = SongEntity(title = parsed.title, composer = parsed.composer, originalFifths = parsed.originalFifths, isMinor = parsed.isMinor, localXmlPath = localFile.absolutePath, customOrderIndex = nextIdx)
                     entity.copy(id = database.songDao().insertSong(entity))
                 }
-                onOpenSong(created)
+                onOpenSongAtIndex(listOf(created), 0)
             }
         }
     }
@@ -207,6 +354,8 @@ fun HomeScreen(
                 Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
                 ListItem(headlineContent = { Text("Exportar como PDF") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { longPressedSong = null; onExportSongPdf(song) })
                 ListItem(headlineContent = { Text("Exportar como MusicXML (.musicxml)") }, leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { longPressedSong = null; onExportSongXml(song) })
+                ListItem(headlineContent = { Text("Duplicar canción") }, leadingContent = { Icon(Icons.Default.ContentCopy, null) },
+                    modifier = Modifier.clickable { val s = song; longPressedSong = null; scope.launch(Dispatchers.IO) { duplicateSong(context, database, s) } })
                 ListItem(headlineContent = { Text("Eliminar canción", color = MaterialTheme.colorScheme.error) }, leadingContent = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clickable { val s = song; longPressedSong = null; scope.launch(Dispatchers.IO) { database.songDao().deleteSong(s) } })
             }
@@ -223,10 +372,110 @@ fun HomeScreen(
                     leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistXmlZip(setlist) })
                 ListItem(headlineContent = { Text("Exportar paquete RaScore (.zip)") }, supportingContent = { Text("Para compartir con otro móvil con tonos y anotaciones") },
                     leadingContent = { Icon(Icons.Default.Share, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistBundle(setlist) })
+                ListItem(headlineContent = { Text("Duplicar setlist") }, leadingContent = { Icon(Icons.Default.ContentCopy, null) },
+                    modifier = Modifier.clickable { val sl = setlist; longPressedSetlist = null; scope.launch(Dispatchers.IO) { duplicateSetlist(database, sl) } })
                 ListItem(headlineContent = { Text("Eliminar setlist", color = MaterialTheme.colorScheme.error) }, leadingContent = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clickable { val sl = setlist; longPressedSetlist = null; scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlist(sl) } })
             }
         }
+    }
+}
+
+@Composable
+private fun AlphabetFastScroller(
+    descending: Boolean,
+    onSelectLetter: (Char) -> Unit,
+    onRelease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val letters = remember(descending) { if (descending) ('Z' downTo 'A').toList() else ('A'..'Z').toList() }
+    var railHeightPx by remember { mutableIntStateOf(1) }
+
+    Column(
+        modifier = modifier
+            .width(22.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
+            .pointerInput(letters) {
+                detectVerticalDragGestures(
+                    onDragEnd = { onRelease() },
+                    onDragCancel = { onRelease() },
+                    onVerticalDrag = { change, _ ->
+                        val idx = ((change.position.y / railHeightPx) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        onSelectLetter(letters[idx])
+                    }
+                )
+            }
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        letters.forEach { ch ->
+            Text(
+                "$ch", fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable { onSelectLetter(ch) }
+            )
+        }
+    }
+}
+
+private fun normalizedInitial(title: String): Char {
+    val clean = Normalizer.normalize(title.trim().uppercase(), Normalizer.Form.NFD).replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    return clean.firstOrNull { it in 'A'..'Z' } ?: 'A'
+}
+
+private fun findSongIndexForLetter(songs: List<SongEntity>, letter: Char, descending: Boolean): Int {
+    val exact = songs.indexOfFirst { normalizedInitial(it.title) == letter }
+    if (exact >= 0) return exact
+    return if (descending) {
+        songs.indexOfFirst { normalizedInitial(it.title) <= letter }.takeIf { it >= 0 } ?: 0
+    } else {
+        songs.indexOfFirst { normalizedInitial(it.title) >= letter }.takeIf { it >= 0 } ?: songs.lastIndex
+    }
+}
+
+private suspend fun swapSongsOrder(database: AppDatabase, current: List<SongEntity>, from: Int, to: Int) {
+    if (from !in current.indices || to !in current.indices) return
+    val m = current.toMutableList()
+    val moved = m.removeAt(from); m.add(to, moved)
+    m.forEachIndexed { idx, s -> database.songDao().updateSongOrder(s.id, idx) }
+}
+
+private suspend fun swapSetlistsOrder(database: AppDatabase, current: List<SetlistEntity>, from: Int, to: Int) {
+    if (from !in current.indices || to !in current.indices) return
+    val m = current.toMutableList()
+    val moved = m.removeAt(from); m.add(to, moved)
+    m.forEachIndexed { idx, sl -> database.setlistDao().updateSetlistOrder(sl.id, idx) }
+}
+
+private suspend fun duplicateSong(context: Context, database: AppDatabase, src: SongEntity) {
+    val srcFile = File(src.localXmlPath)
+    if (!srcFile.exists()) return
+    val newTitle = "${src.title} (Copia)"
+    val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
+    val destFile = File(songsDir, "${UUID.randomUUID()}.musicxml")
+    srcFile.copyTo(destFile, overwrite = true)
+    val parsed = MusicXmlParser.parseFromBytes(destFile.readBytes(), destFile.name).first
+    MusicXmlExporter.updateSongMetadataInXml(destFile.absolutePath, newTitle, parsed.composer, parsed.style, parsed.tempo, parsed.tempoBeatUnit, parsed.tempoBeatDot)
+    val nextIdx = database.songDao().getNextSongOrderIndex()
+    val newSongId = database.songDao().insertSong(src.copy(id = 0, title = newTitle, localXmlPath = destFile.absolutePath, customOrderIndex = nextIdx))
+    database.measureGridDao().getGridsForSongOnce(src.id).forEach { g ->
+        database.measureGridDao().setMeasureGrid(g.copy(songId = newSongId))
+    }
+    database.annotationDao().getAnnotationsForSongOnce(src.id).forEach { ann ->
+        database.annotationDao().insert(ann.copy(id = 0, songId = newSongId))
+    }
+}
+
+private suspend fun duplicateSetlist(database: AppDatabase, src: SetlistEntity) {
+    val nextIdx = database.setlistDao().getNextSetlistOrderIndex()
+    val newId = database.setlistDao().insertSetlist(src.copy(id = 0, name = "${src.name} (Copia)", customOrderIndex = nextIdx))
+    val items = database.setlistDao().observeSetlistItems(src.id).first()
+    items.forEach { d ->
+        database.setlistDao().insertSetlistItem(d.item.copy(id = 0, setlistId = newId))
     }
 }
 
