@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.MusicXmlParser
+import com.tuapp.chords.parser.MusicXmlWriter
 import com.tuapp.chords.parser.ParsedSong
 import com.tuapp.chords.ui.*
 import kotlinx.coroutines.Dispatchers
@@ -48,30 +49,19 @@ sealed interface ExportRequest {
 }
 
 private val DarkStageColors = darkColorScheme(
-    primary = Color(0xFFE66000),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF662A00),
-    onPrimaryContainer = Color(0xFFFFDCC2),
-    secondary = Color(0xFFFF8C24),
-    background = Color(0xFF0A0A0D),
-    surface = Color(0xFF121217),
-    surfaceVariant = Color(0xFF1E1E26),
-    onBackground = Color(0xFFF3F3F5),
-    onSurface = Color(0xFFF3F3F5)
+    primary = Color(0xFFE66000), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF662A00), onPrimaryContainer = Color(0xFFFFDCC2),
+    secondary = Color(0xFFFF8C24), background = Color(0xFF0A0A0D),
+    surface = Color(0xFF121217), surfaceVariant = Color(0xFF1E1E26),
+    onBackground = Color(0xFFF3F3F5), onSurface = Color(0xFFF3F3F5)
 )
 
 private val WarmPaperColors = lightColorScheme(
-    primary = Color(0xFFE66000),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFDCC2),
-    onPrimaryContainer = Color(0xFF331400),
-    secondary = Color(0xFFB84D00),
-    background = Color(0xFFF6F1E7),
-    surface = Color(0xFFF6F1E7),
-    surfaceVariant = Color(0xFFE9E1D2),
-    onBackground = Color(0xFF23201B),
-    onSurface = Color(0xFF23201B),
-    onSurfaceVariant = Color(0xFF5C564D)
+    primary = Color(0xFFE66000), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCC2), onPrimaryContainer = Color(0xFF331400),
+    secondary = Color(0xFFB84D00), background = Color(0xFFF6F1E7),
+    surface = Color(0xFFF6F1E7), surfaceVariant = Color(0xFFE9E1D2),
+    onBackground = Color(0xFF23201B), onSurface = Color(0xFF23201B), onSurfaceVariant = Color(0xFF5C564D)
 )
 
 class MainActivity : ComponentActivity() {
@@ -124,11 +114,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
-                val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) pendingFolderUri = uri
-                }
-
+                val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) pendingFolderUri = uri }
                 val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
                     val req = pendingExport; pendingExport = null
                     if (outUri != null && req != null) {
@@ -145,7 +131,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
                 val exportXmlLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { outUri ->
                     val req = pendingExport; pendingExport = null
                     if (outUri != null && req is ExportRequest.SongXml) {
@@ -157,7 +142,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
                 val exportZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
                     val req = pendingExport; pendingExport = null
                     if (outUri != null && req != null) {
@@ -173,24 +157,20 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
                 val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
                     if (outUri != null) {
                         isBusy = true
                         scope.launch {
-                            val res = BackupManager.exportFullBackup(this@MainActivity, database, outUri)
-                            isBusy = false
+                            val res = BackupManager.exportFullBackup(this@MainActivity, database, outUri); isBusy = false
                             Toast.makeText(this@MainActivity, if (res.isSuccess) "Copia de seguridad guardada" else "Error: ${res.exceptionOrNull()?.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-
                 val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { inUri ->
                     if (inUri != null) {
                         isBusy = true
                         scope.launch {
-                            val res = BackupManager.restoreFullBackup(this@MainActivity, database, inUri)
-                            isBusy = false
+                            val res = BackupManager.restoreFullBackup(this@MainActivity, database, inUri); isBusy = false
                             val msg = res.fold(onSuccess = { r -> "Restauradas ${r.songsRestored} canciones y ${r.setlistsRestored} setlists" }, onFailure = { e -> "Error al restaurar: ${e.localizedMessage}" })
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                         }
@@ -225,10 +205,8 @@ class MainActivity : ComponentActivity() {
                     )
 
                     AppRoute.Settings -> SettingsScreen(
-                        settings = settings, isBackingUp = isBusy,
-                        onBack = { currentRoute = AppRoute.Home },
-                        onSelectTheme = { settingsStore.setTheme(it) },
-                        onSelectInstrument = { settingsStore.setInstrument(it) },
+                        settings = settings, isBackingUp = isBusy, onBack = { currentRoute = AppRoute.Home },
+                        onSelectTheme = { settingsStore.setTheme(it) }, onSelectInstrument = { settingsStore.setInstrument(it) },
                         onCreateBackupClick = {
                             val stamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
                             createBackupLauncher.launch("RaScore_Backup_$stamp.zip")
@@ -263,8 +241,7 @@ class MainActivity : ComponentActivity() {
 
                 pendingFolderUri?.let { treeUri ->
                     AlertDialog(
-                        onDismissRequest = { pendingFolderUri = null },
-                        title = { Text("Importar carpeta") },
+                        onDismissRequest = { pendingFolderUri = null }, title = { Text("Importar carpeta") },
                         text = { Text("¿Quieres crear también un Setlist automático con las canciones de esta carpeta?") },
                         confirmButton = {
                             Button(onClick = {
@@ -303,21 +280,15 @@ private suspend fun resolveOrderedSetlistItems(database: AppDatabase, setlist: S
 
 @Composable
 private fun LibraryPagerViewer(
-    songs: List<SongEntity>,
-    initialIndex: Int,
-    database: AppDatabase,
-    settings: AppSettings,
-    onBack: () -> Unit,
-    onExportPdf: (SongEntity, Int, Int) -> Unit,
-    onExportXml: (SongEntity, Int, Int) -> Unit
+    songs: List<SongEntity>, initialIndex: Int, database: AppDatabase, settings: AppSettings,
+    onBack: () -> Unit, onExportPdf: (SongEntity, Int, Int) -> Unit, onExportXml: (SongEntity, Int, Int) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0)), pageCount = { songs.size })
     val scope = rememberCoroutineScope()
 
     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
         val songEntity = songs[page]
-        var reloadTick by remember(songEntity.id) { mutableIntStateOf(0) }
-        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id, key2 = reloadTick) {
+        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
             value = withContext(Dispatchers.IO) {
                 val file = File(songEntity.localXmlPath)
                 if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
@@ -333,8 +304,7 @@ private fun LibraryPagerViewer(
             ChordSheetScreen(
                 song = current, annotations = annotations, measureGrids = measureGrids, settings = settings,
                 initialTransposeSemitones = 0, initialTargetFifths = songEntity.originalFifths,
-                setlistPositionLabel = null, onBack = onBack,
-                onSaveTranspose = { _, _ -> },
+                setlistPositionLabel = null, onBack = onBack, onSaveTranspose = { _, _ -> },
                 onSaveAnnotation = { mNum, slotIdx, sym, hasDot, hasTie ->
                     scope.launch(Dispatchers.IO) { database.annotationDao().upsertAnnotation(songEntity.id, mNum, slotIdx, sym, hasDot, hasTie) }
                 },
@@ -353,13 +323,10 @@ private fun LibraryPagerViewer(
                         database.annotationDao().trimSlotsAbove(songEntity.id, mNum, count)
                     }
                 },
-                onSaveMetadata = { title, composer, style, bpm, beatUnit, beatDot ->
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            MusicXmlExporter.updateSongMetadataInXml(songEntity.localXmlPath, title, composer, style, bpm, beatUnit, beatDot)
-                            database.songDao().updateSong(songEntity.copy(title = title, composer = composer))
-                        }
-                        reloadTick++
+                onSaveFullSong = { updatedSong ->
+                    scope.launch(Dispatchers.IO) {
+                        MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
+                        database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
                     }
                 },
                 onExportPdf = { shift, fifths -> onExportPdf(songEntity, shift, fifths) },
