@@ -12,7 +12,8 @@ data class SongEntity(
     val composer: String = "",
     val originalFifths: Int = 0,
     val isMinor: Boolean = false,
-    val localXmlPath: String
+    val localXmlPath: String,
+    val customOrderIndex: Int = 0
 )
 
 @Entity(
@@ -63,17 +64,21 @@ enum class MusicSymbolType(val smuflChar: String, val label: String) {
     HALF_REST("\uE4F5", "Sil. Blan."),
     QUARTER_REST("\uE4E5", "Sil. Negra"),
     EIGHTH_REST("\uE4E6", "Sil. Corch."),
-    SIXTEENTH_REST("\uE4E7", "Sil. Semi")
+    SIXTEENTH_REST("\uE4E7", "Sil. Semi"),
+    REST_AND_EIGHTH("", "Sil.+Corch."),
+    REST_AND_SIXTEENTH("", "Sil.+Semi."),
+    EIGHTH_TRIPLET("", "Tresillo")
 }
 
 @Entity(tableName = "setlists")
 data class SetlistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val sortMode: SetlistSortMode = SetlistSortMode.CUSTOM
+    val sortMode: SetlistSortMode = SetlistSortMode.CUSTOM,
+    val customOrderIndex: Int = 0
 )
 
-enum class SetlistSortMode { ALPHABETICAL, CUSTOM }
+enum class SetlistSortMode { ALPHABETICAL, ALPHABETICAL_DESC, CUSTOM }
 
 @Entity(
     tableName = "setlist_items",
