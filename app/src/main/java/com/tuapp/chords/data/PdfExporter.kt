@@ -57,6 +57,63 @@ object PdfExporter {
         }
     }
 
+    suspend fun exportSetlistIndexPdf(
+        context: Context, setlistName: String, items: List<SetlistSongDetail>,
+        instrument: InstrumentTransposition = InstrumentTransposition.C, outputUri: Uri
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val tf = ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT
+            val pdf = PdfDocument()
+            var pageNum = 1
+            var page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
+            var canvas = page.canvas
+
+            val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 22f; color = Color.BLACK; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+            val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 12f; color = Color.DKGRAY; textAlign = Paint.Align.CENTER }
+            val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 15f; color = Color.rgb(230, 96, 0); isFakeBoldText = true }
+            val rowP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 15f; color = Color.BLACK; isFakeBoldText = true }
+            val infoP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 12f; color = Color.DKGRAY; textAlign = Paint.Align.RIGHT }
+            val lineP = Paint().apply { color = Color.LTGRAY; strokeWidth = 0.7f }
+
+            fun drawTopHeader(): Float {
+                canvas.drawText(setlistName, PAGE_W / 2f, MARGIN_TOP + 16f, titleP)
+                canvas.drawText("${items.size} canciones  •  RaScore", PAGE_W / 2f, MARGIN_TOP + 34f, subP)
+                return MARGIN_TOP + 58f
+            }
+
+            var y = drawTopHeader()
+            val fifthsMap = mapOf(0 to "C", 1 to "G", 2 to "D", 3 to "A", 4 to "E", 5 to "B", 6 to "F#", 7 to "C#", 8 to "G#", 10 to "A#", -1 to "F", -2 to "Bb", -3 to "Eb", -4 to "Ab", -5 to "Db", -6 to "Gb")
+            val minorMap = mapOf(0 to "Am", 1 to "Em", 2 to "Bm", 3 to "F#m", 4 to "C#m", 5 to "G#m", 6 to "D#m", -1 to "Dm", -2 to "Gm", -3 to "Cm", -4 to "Fm", -5 to "Bbm", -6 to "Ebm")
+
+            try {
+                items.forEachIndexed { idx, detail ->
+                    if (y + 28f > PAGE_H - MARGIN_BOT) {
+                        pdf.finishPage(page)
+                        page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
+                        canvas = page.canvas
+                        y = drawTopHeader()
+                    }
+                    val numStr = "${idx + 1}."
+                    canvas.drawText(numStr, MARGIN_X + 6f, y, numP)
+                    canvas.drawText(detail.song.title, MARGIN_X + 38f, y, rowP)
+
+                    val effFifths = applyInstrumentFifths(detail.item.targetFifths ?: detail.song.originalFifths, instrument)
+                    val keyLbl = if (detail.song.isMinor) minorMap[effFifths] else fifthsMap[effFifths]
+                    val rightInfo = listOfNotNull(detail.song.composer.takeIf { it.isNotBlank() }, keyLbl).joinToString("  •  ")
+                    if (rightInfo.isNotBlank()) canvas.drawText(rightInfo, PAGE_W - MARGIN_X - 4f, y, infoP)
+
+                    canvas.drawLine(MARGIN_X, y + 7f, PAGE_W - MARGIN_X, y + 7f, lineP)
+                    y += 26f
+                }
+                pdf.finishPage(page)
+                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
+                    ?: throw IllegalStateException("No se pudo guardar el PDF")
+            } finally {
+                pdf.close()
+            }
+        }
+    }
+
     private fun drawSongPages(
         pdf: PdfDocument, startPageNum: Int, song: ParsedSong,
         annotations: List<MeasureAnnotationEntity>, grids: Map<Int, Int>,
@@ -103,7 +160,7 @@ object PdfExporter {
                 drawMeasure(
                     canvas, m, MARGIN_X + GUTTER_W + col * cellW, y, cellW, topBand, barH, bottomReserve,
                     col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar,
-                    shift, targetFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
+                    shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
                     chordTf, bravuraTf
                 )
             }
@@ -128,7 +185,7 @@ object PdfExporter {
     private fun drawMeasure(
         canvas: Canvas, m: ParsedMeasure, x: Float, y: Float, w: Float, topBand: Float, barH: Float, bottomReserve: Float,
         isFirstCol: Boolean, isLastCol: Boolean, prevHasRepeatEnd: Boolean, nextHasLeftBar: Boolean,
-        shift: Int, targetFifths: Int, anns: List<MeasureAnnotationEntity>, slotCount: Int, chordTf: Typeface, bravuraTf: Typeface
+        shift: Int, targetFifths: Int, sourceFifths: Int, anns: List<MeasureAnnotationEntity>, slotCount: Int, chordTf: Typeface, bravuraTf: Typeface
     ) {
         val barTop = y + topBand; val barBot = barTop + barH; val midY = (barTop + barBot) / 2f
         val crimson = Color.rgb(198, 40, 40)
@@ -226,15 +283,11 @@ object PdfExporter {
             }
             MeasureRepeatMode.TWO_BAR_FIRST -> {}
             MeasureRepeatMode.NONE -> {
-                val chords = m.chords.map { ChordTransposer.transposeSymbol(it.chord, shift, targetFifths) }
-                val leftPad = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 6f else 4f) + 2f
-                val rightPad = when { m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
-                val innerLeft = x + leftPad; val innerRight = x + w - rightPad
-                if (chords.isEmpty()) {
-                    val ncP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 14f; color = Color.GRAY; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
-                    canvas.drawText("N.C.", (innerLeft + innerRight) / 2f, midY + 5f, ncP)
-                } else {
-                    ChordRenderer.drawMeasureChords(canvas, chords, innerLeft, innerRight, midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
+                val chords = m.chords.map { ChordTransposer.transposeSymbol(it.chord, shift, targetFifths, sourceFifths) }
+                if (chords.isNotEmpty()) {
+                    val leftPad = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 6f else 4f) + 2f
+                    val rightPad = when { m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
+                    ChordRenderer.drawMeasureChords(canvas, chords, x + leftPad, x + w - rightPad, midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
                 }
             }
         }
