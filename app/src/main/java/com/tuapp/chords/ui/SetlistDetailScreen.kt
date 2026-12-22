@@ -34,6 +34,7 @@ fun SetlistDetailScreen(
     onOpenSongAtIndex: (orderedSongs: List<SetlistSongDetail>, index: Int) -> Unit,
     onExportSetlistBundle: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit,
     onExportSetlistPdf: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit,
+    onExportSetlistIndexPdf: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit = { _, _ -> },
     onExportSetlistXmlZip: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit,
     onExportSongPdf: (detail: SetlistSongDetail) -> Unit,
     onExportSongXml: (detail: SetlistSongDetail) -> Unit
@@ -63,28 +64,18 @@ fun SetlistDetailScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.primary, titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White, actionIconContentColor = Color.White
                 ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
                 title = { Text(setlist?.name ?: "Setlist", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
-                actions = {
-                    if (setlist != null && sortedItems.isNotEmpty()) {
-                        IconButton(onClick = { showExportSetlistSheet = true }) { Icon(Icons.Default.Share, "Exportar setlist") }
-                    }
-                }
+                actions = { if (setlist != null && sortedItems.isNotEmpty()) IconButton(onClick = { showExportSetlistSheet = true }) { Icon(Icons.Default.Share, "Exportar setlist") } }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddSongsDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White
-            ) { Icon(Icons.Default.Add, contentDescription = "Añadir temas") }
+            FloatingActionButton(onClick = { showAddSongsDialog = true }, containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White) {
+                Icon(Icons.Default.Add, contentDescription = "Añadir temas")
+            }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -102,16 +93,10 @@ fun SetlistDetailScreen(
                             trailingContent = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (isManualOrder) {
-                                        IconButton(enabled = index > 0, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index - 1) } }) {
-                                            Icon(Icons.Default.KeyboardArrowUp, "Subir")
-                                        }
-                                        IconButton(enabled = index < sortedItems.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index + 1) } }) {
-                                            Icon(Icons.Default.KeyboardArrowDown, "Bajar")
-                                        }
+                                        IconButton(enabled = index > 0, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index - 1) } }) { Icon(Icons.Default.KeyboardArrowUp, "Subir") }
+                                        IconButton(enabled = index < sortedItems.lastIndex, onClick = { scope.launch(Dispatchers.IO) { swapItemsOrder(database, sortedItems, index, index + 1) } }) { Icon(Icons.Default.KeyboardArrowDown, "Bajar") }
                                     }
-                                    IconButton(onClick = { scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(detail.item.id) } }) {
-                                        Icon(Icons.Default.Close, "Quitar")
-                                    }
+                                    IconButton(onClick = { scope.launch(Dispatchers.IO) { database.setlistDao().deleteSetlistItem(detail.item.id) } }) { Icon(Icons.Default.Close, "Quitar") }
                                 }
                             },
                             modifier = Modifier.combinedClickable(onClick = { onOpenSongAtIndex(sortedItems, index) }, onLongClick = { longPressedItem = detail })
@@ -127,27 +112,12 @@ fun SetlistDetailScreen(
                     FilledTonalButton(onClick = { showSortMenu = true }) {
                         Icon(Icons.AutoMirrored.Filled.Sort, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            when (sortMode) {
-                                SetlistSortMode.ALPHABETICAL -> "Alfabético ↑"
-                                SetlistSortMode.ALPHABETICAL_DESC -> "Alfabético ↓"
-                                SetlistSortMode.CUSTOM -> "Manual"
-                            }
-                        )
+                        Text(when (sortMode) { SetlistSortMode.ALPHABETICAL -> "Alfabético ↑"; SetlistSortMode.ALPHABETICAL_DESC -> "Alfabético ↓"; SetlistSortMode.CUSTOM -> "Manual" })
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                        DropdownMenuItem(text = { Text("Manual") }, onClick = {
-                            showSortMenu = false
-                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.CUSTOM)) }
-                        })
-                        DropdownMenuItem(text = { Text("Alfabético ↑") }, onClick = {
-                            showSortMenu = false
-                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL)) }
-                        })
-                        DropdownMenuItem(text = { Text("Alfabético ↓") }, onClick = {
-                            showSortMenu = false
-                            scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL_DESC)) }
-                        })
+                        DropdownMenuItem(text = { Text("Manual") }, onClick = { showSortMenu = false; scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.CUSTOM)) } })
+                        DropdownMenuItem(text = { Text("Alfabético ↑") }, onClick = { showSortMenu = false; scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL)) } })
+                        DropdownMenuItem(text = { Text("Alfabético ↓") }, onClick = { showSortMenu = false; scope.launch(Dispatchers.IO) { database.setlistDao().updateSetlist(setlist.copy(sortMode = SetlistSortMode.ALPHABETICAL_DESC)) } })
                     }
                 }
             }
@@ -160,9 +130,7 @@ fun SetlistDetailScreen(
             onAddSelected = { selectedSongs ->
                 scope.launch(Dispatchers.IO) {
                     var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
-                    selectedSongs.forEach { song ->
-                        database.setlistDao().insertSetlistItem(SetlistItemEntity(setlistId = setlistId, songId = song.id, customOrderIndex = nextIdx++))
-                    }
+                    selectedSongs.forEach { song -> database.setlistDao().insertSetlistItem(SetlistItemEntity(setlistId = setlistId, songId = song.id, customOrderIndex = nextIdx++)) }
                 }
                 showAddSongsDialog = false
             },
@@ -174,7 +142,8 @@ fun SetlistDetailScreen(
         ModalBottomSheet({ showExportSetlistSheet = false }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text("Exportar ${setlist.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem({ Text("Exportar como PDF") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistPdf(setlist, sortedItems) })
+                ListItem({ Text("Exportar partituras (PDF)") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistPdf(setlist, sortedItems) })
+                ListItem({ Text("Exportar lista numerada (PDF)") }, leadingContent = { Icon(Icons.Default.FormatListNumbered, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistIndexPdf(setlist, sortedItems) })
                 ListItem({ Text("Exportar canciones MusicXML (.zip)") }, leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistXmlZip(setlist, sortedItems) })
                 ListItem({ Text("Exportar paquete RaScore (.zip)") }, leadingContent = { Icon(Icons.Default.Share, null) }, modifier = Modifier.clickable { showExportSetlistSheet = false; onExportSetlistBundle(setlist, sortedItems) })
             }
@@ -221,9 +190,7 @@ private fun AddSongsToSetlistDialog(allSongs: List<SongEntity>, onAddSelected: (
 }
 
 private suspend fun swapItemsOrder(database: AppDatabase, currentList: List<SetlistSongDetail>, fromIndex: Int, toIndex: Int) {
-    val mutable = currentList.toMutableList()
-    val moved = mutable.removeAt(fromIndex)
-    mutable.add(toIndex, moved)
+    val mutable = currentList.toMutableList(); val moved = mutable.removeAt(fromIndex); mutable.add(toIndex, moved)
     mutable.forEachIndexed { idx, detail -> database.setlistDao().updateItemOrder(detail.item.id, idx) }
 }
 
@@ -231,8 +198,8 @@ private fun formatSetlistTransposeBadge(detail: SetlistSongDetail): String? {
     val shift = detail.item.transposeSemitones
     val targetFifths = detail.item.targetFifths
     if (shift == 0 && (targetFifths == null || targetFifths == detail.song.originalFifths)) return null
-    val fifthsMap = mapOf(0 to "C", 1 to "G", 2 to "D", 3 to "A", 4 to "E", 5 to "B", 6 to "F#", -1 to "F", -2 to "Bb", -3 to "Eb", -4 to "Ab", -5 to "Db", -6 to "Gb")
-    val minorMap = mapOf(0 to "Am", 1 to "Em", 2 to "Bm", 3 to "F#m", 4 to "C#m", 5 to "G#m", -1 to "Dm", -2 to "Gm", -3 to "Cm", -4 to "Fm", -5 to "Bbm", -6 to "Ebm")
+    val fifthsMap = mapOf(0 to "C", 1 to "G", 2 to "D", 3 to "A", 4 to "E", 5 to "B", 6 to "F#", 7 to "C#", 8 to "G#", 10 to "A#", -1 to "F", -2 to "Bb", -3 to "Eb", -4 to "Ab", -5 to "Db", -6 to "Gb")
+    val minorMap = mapOf(0 to "Am", 1 to "Em", 2 to "Bm", 3 to "F#m", 4 to "C#m", 5 to "G#m", 6 to "D#m", 7 to "A#m", -1 to "Dm", -2 to "Gm", -3 to "Cm", -4 to "Fm", -5 to "Bbm", -6 to "Ebm")
     val keyLabel = targetFifths?.let { if (detail.song.isMinor) minorMap[it] else fifthsMap[it] }
     return if (keyLabel != null) "Transportado a $keyLabel" else "Transposición: +$shift st"
 }
