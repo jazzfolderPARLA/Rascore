@@ -44,6 +44,7 @@ sealed interface ExportRequest {
     data class SongPdf(val song: SongEntity, val shift: Int = 0, val fifths: Int? = null) : ExportRequest
     data class SongXml(val song: SongEntity, val shift: Int = 0, val fifths: Int? = null) : ExportRequest
     data class SetlistPdf(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
+    data class SetlistIndexPdf(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
     data class SetlistXmlZip(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
     data class SetlistBundle(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
 }
@@ -120,12 +121,18 @@ class MainActivity : ComponentActivity() {
                     if (outUri != null && req != null) {
                         isBusy = true
                         scope.launch {
-                            val entries = when (req) {
-                                is ExportRequest.SongPdf -> listOf(PdfSongInput(req.song, req.shift, req.fifths))
-                                is ExportRequest.SetlistPdf -> (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map { PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths) }
-                                else -> emptyList()
+                            val res = when (req) {
+                                is ExportRequest.SetlistIndexPdf -> {
+                                    val items = req.items ?: resolveOrderedSetlistItems(database, req.setlist)
+                                    PdfExporter.exportSetlistIndexPdf(this@MainActivity, req.setlist.name, items, settings.instrument, outUri)
+                                }
+                                is ExportRequest.SongPdf -> PdfExporter.exportToPdf(this@MainActivity, database, listOf(PdfSongInput(req.song, req.shift, req.fifths)), settings.instrument, outUri)
+                                is ExportRequest.SetlistPdf -> {
+                                    val entries = (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map { PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths) }
+                                    PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
+                                }
+                                else -> Result.success(Unit)
                             }
-                            val res = PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
                             isBusy = false
                             Toast.makeText(this@MainActivity, if (res.isSuccess) "PDF exportado" else "Error PDF: ${res.exceptionOrNull()?.localizedMessage}", Toast.LENGTH_LONG).show()
                         }
@@ -200,6 +207,7 @@ class MainActivity : ComponentActivity() {
                         onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
                         onExportSongXml = { s -> pendingExport = ExportRequest.SongXml(s); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") },
                         onExportSetlistPdf = { sl -> pendingExport = ExportRequest.SetlistPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                        onExportSetlistIndexPdf = { sl -> pendingExport = ExportRequest.SetlistIndexPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
                         onExportSetlistXmlZip = { sl -> pendingExport = ExportRequest.SetlistXmlZip(sl); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
                         onExportSetlistBundle = { sl -> pendingExport = ExportRequest.SetlistBundle(sl); exportZipLauncher.launch("${safeFile(sl.name)}.zip") }
                     )
@@ -226,6 +234,7 @@ class MainActivity : ComponentActivity() {
                         onOpenSongAtIndex = { ordered, index -> currentRoute = AppRoute.SetlistPager(route.setlistId, ordered, index) },
                         onExportSetlistBundle = { sl, items -> pendingExport = ExportRequest.SetlistBundle(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}.zip") },
                         onExportSetlistPdf = { sl, items -> pendingExport = ExportRequest.SetlistPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                        onExportSetlistIndexPdf = { sl, items -> pendingExport = ExportRequest.SetlistIndexPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
                         onExportSetlistXmlZip = { sl, items -> pendingExport = ExportRequest.SetlistXmlZip(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
                         onExportSongPdf = { d -> pendingExport = ExportRequest.SongPdf(d.song, d.item.transposeSemitones, d.item.targetFifths); exportPdfLauncher.launch("${safeFile(d.song.title)}.pdf") },
                         onExportSongXml = { d -> pendingExport = ExportRequest.SongXml(d.song, d.item.transposeSemitones, d.item.targetFifths); exportXmlLauncher.launch("${safeFile(d.song.title)}.musicxml") }
