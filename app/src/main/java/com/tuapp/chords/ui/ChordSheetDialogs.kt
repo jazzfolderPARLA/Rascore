@@ -176,7 +176,14 @@ fun AnnotationPickerSheet(
             Button(
                 onClick = {
                     val result = draftSlots.entries.filter { it.key in 0 until slotCount }.sortedBy { it.key }.map { (slotIdx, d) ->
-                        MeasureAnnotationEntity(0, measureNumber, slotIdx, d.symbol, d.hasDot, d.hasTie)
+                        MeasureAnnotationEntity(
+                            songId = 0L,
+                            measureNumber = measureNumber,
+                            slotIndex = slotIdx,
+                            symbolType = d.symbol,
+                            hasDot = d.hasDot,
+                            hasTieToNext = d.hasTie
+                        )
                     }
                     onSaveAll(slotCount, result)
                 },
