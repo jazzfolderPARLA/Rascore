@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListNumbered
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -370,7 +369,7 @@ fun HomeScreen(
                 ListItem(headlineContent = { Text("Exportar Setlist como PDF") }, supportingContent = { Text("Genera un PDF con todas las partituras en orden y transpuestas") },
                     leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistPdf(setlist) })
                 ListItem(headlineContent = { Text("Exportar lista numerada (PDF)") }, supportingContent = { Text("Hoja con los títulos numerados en el orden actual del setlist") },
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.FormatListNumbered, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistIndexPdf(setlist) })
+                    leadingContent = { Icon(Icons.Default.FormatListNumbered, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistIndexPdf(setlist) })
                 ListItem(headlineContent = { Text("Exportar canciones MusicXML (.zip)") }, supportingContent = { Text("Todos los .musicxml numerados y transpuestos en un ZIP") },
                     leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistXmlZip(setlist) })
                 ListItem(headlineContent = { Text("Exportar paquete RaScore (.zip)") }, supportingContent = { Text("Para compartir con otro móvil con tonos y anotaciones") },
