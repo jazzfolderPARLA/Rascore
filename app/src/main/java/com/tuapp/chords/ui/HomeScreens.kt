@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListNumbered
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -63,6 +64,7 @@ fun HomeScreen(
     onExportSongPdf: (SongEntity) -> Unit,
     onExportSongXml: (SongEntity) -> Unit,
     onExportSetlistPdf: (SetlistEntity) -> Unit,
+    onExportSetlistIndexPdf: (SetlistEntity) -> Unit = {},
     onExportSetlistXmlZip: (SetlistEntity) -> Unit,
     onExportSetlistBundle: (SetlistEntity) -> Unit
 ) {
@@ -365,8 +367,10 @@ fun HomeScreen(
         ModalBottomSheet({ longPressedSetlist = null }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text(setlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem(headlineContent = { Text("Exportar Setlist como PDF") }, supportingContent = { Text("Genera un PDF con todos los temas en orden y transpuestos") },
+                ListItem(headlineContent = { Text("Exportar Setlist como PDF") }, supportingContent = { Text("Genera un PDF con todas las partituras en orden y transpuestas") },
                     leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistPdf(setlist) })
+                ListItem(headlineContent = { Text("Exportar lista numerada (PDF)") }, supportingContent = { Text("Hoja con los títulos numerados en el orden actual del setlist") },
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.FormatListNumbered, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistIndexPdf(setlist) })
                 ListItem(headlineContent = { Text("Exportar canciones MusicXML (.zip)") }, supportingContent = { Text("Todos los .musicxml numerados y transpuestos en un ZIP") },
                     leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { longPressedSetlist = null; onExportSetlistXmlZip(setlist) })
                 ListItem(headlineContent = { Text("Exportar paquete RaScore (.zip)") }, supportingContent = { Text("Para compartir con otro móvil con tonos y anotaciones") },
@@ -449,7 +453,7 @@ private suspend fun duplicateSetlist(database: AppDatabase, src: SetlistEntity) 
 private enum class NewChartTemplate(val label: String, val barsPerLine: Int, val lineCount: Int) {
     BLANK("En blanco (1 línea)", 4, 1),
     FOUR_BY_TWELVE("4 compases × 12 líneas", 4, 12),
-    EIGHT_BY_TWELVE("8 compases × 12 líneas (mitad)", 8, 12)
+    EIGHT_BY_TWELVE("8 compases × 12 líneas", 8, 12)
 }
 
 @Composable
