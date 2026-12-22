@@ -1,5 +1,7 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +16,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -49,16 +53,17 @@ val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
 data class KeyChoice(val label: String, val semitoneFromC: Int, val fifths: Int)
 
 private val MajorKeys = listOf(
-    KeyChoice("C", 0, 0),   KeyChoice("Db", 1, -5), KeyChoice("D", 2, 2),   KeyChoice("Eb", 3, -3),
-    KeyChoice("E", 4, 4),   KeyChoice("F", 5, -1),  KeyChoice("F#", 6, 6),  KeyChoice("Gb", 6, -6),
-    KeyChoice("G", 7, 1),   KeyChoice("Ab", 8, -4), KeyChoice("A", 9, 3),   KeyChoice("Bb", 10, -2),
-    KeyChoice("B", 11, 5)
+    KeyChoice("C", 0, 0),    KeyChoice("C#", 1, 7),   KeyChoice("Db", 1, -5), KeyChoice("D", 2, 2),
+    KeyChoice("Eb", 3, -3),  KeyChoice("E", 4, 4),    KeyChoice("F", 5, -1),  KeyChoice("F#", 6, 6),
+    KeyChoice("Gb", 6, -6),  KeyChoice("G", 7, 1),    KeyChoice("G#", 8, 8),  KeyChoice("Ab", 8, -4),
+    KeyChoice("A", 9, 3),    KeyChoice("A#", 10, 10), KeyChoice("Bb", 10, -2), KeyChoice("B", 11, 5)
 )
 
 private val MinorKeys = listOf(
-    KeyChoice("Cm", 0, -3), KeyChoice("C#m", 1, 4), KeyChoice("Dm", 2, -1), KeyChoice("Ebm", 3, -6),
-    KeyChoice("Em", 4, 1),  KeyChoice("Fm", 5, -4), KeyChoice("F#m", 6, 3), KeyChoice("Gm", 7, -2),
-    KeyChoice("G#m", 8, 5), KeyChoice("Am", 9, 0),  KeyChoice("Bbm", 10, -5), KeyChoice("Bm", 11, 2)
+    KeyChoice("Cm", 0, -3),  KeyChoice("C#m", 1, 4),  KeyChoice("Dm", 2, -1), KeyChoice("D#m", 3, 6),
+    KeyChoice("Ebm", 3, -6), KeyChoice("Em", 4, 1),   KeyChoice("Fm", 5, -4), KeyChoice("F#m", 6, 3),
+    KeyChoice("Gm", 7, -2),  KeyChoice("G#m", 8, 5),  KeyChoice("Am", 9, 0),  KeyChoice("A#m", 10, 7),
+    KeyChoice("Bbm", 10, -5),KeyChoice("Bm", 11, 2)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,7 +95,23 @@ fun ChordSheetScreen(
     val bravuraTypeface = remember { ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT }
 
     var editableSong by remember(song) { mutableStateOf(song) }
+    var preEditSnapshot by remember(song) { mutableStateOf(song) }
     val undoStack = remember(song.title) { mutableStateListOf<ParsedSong>() }
+
+    fun enterEditMode() {
+        preEditSnapshot = editableSong
+        undoStack.clear()
+        showControlsBar = false
+        isEditMode = true
+    }
+
+    fun discardAndExitEdit() {
+        editableSong = preEditSnapshot
+        onSaveFullSong(preEditSnapshot)
+        undoStack.clear()
+        awaitingBass = false
+        isEditMode = false
+    }
 
     fun applySongEdit(nextSong: ParsedSong) {
         if (nextSong == editableSong) return
@@ -170,13 +191,35 @@ fun ChordSheetScreen(
         modifier = Modifier.fillMaxSize().background(chartBg)
             .pointerInput(isEditMode) { detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar }) }
     ) {
+        if (isEditMode) {
+            Surface(color = toolBarOrange, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Edit, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Editando", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { discardAndExitEdit() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Close, "Descartar cambios", tint = Color.White)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = { isEditMode = false; awaitingBass = false }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Check, "Guardar y salir", tint = Color(0xFFFFEE58))
+                    }
+                }
+            }
+        }
+
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             BoxWithConstraints(
-                modifier = Modifier.fillMaxSize().statusBarsPadding()
-                    .then(if (isEditMode) Modifier else Modifier.navigationBarsPadding())
+                modifier = Modifier.fillMaxSize()
+                    .then(if (isEditMode) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
                     .padding(horizontal = 3.dp, vertical = 2.dp)
             ) {
+                val isLandscape = maxWidth > maxHeight
                 val rowCount = measureRows.size.coerceAtLeast(1)
+                val targetVisibleRows = if (isLandscape && !isEditMode) ((rowCount + 1) / 2).coerceIn(3, 6) else rowCount
                 val hasMetaRow = isEditMode || editableSong.style.isNotBlank() || editableSong.tempo != null || editableSong.composer.isNotBlank()
                 val headerEstDp = if (hasMetaRow) 44.dp else 26.dp
 
@@ -193,7 +236,7 @@ fun ChordSheetScreen(
                 val topBandCount = measureRows.indices.count { rowHasTopList[it] || rowHasAnnList[it] }
                 val botCount = rowHasBotList.count { it }
                 val compactFixedDp = headerEstDp + (topBandCount * 17 + (rowCount - topBandCount) * 4).dp + (botCount * 17 + (rowCount - botCount) * 2).dp + ((rowCount - 1) * 2).dp + 6.dp
-                val useRoomy = !isEditMode && ((maxHeight - compactFixedDp) / rowCount) > 54.dp
+                val useRoomy = !isEditMode && (isLandscape || ((maxHeight - compactFixedDp) / rowCount) > 54.dp)
 
                 val topBandDp = if (useRoomy) 20.dp else 17.dp
                 val plainTopDp = if (useRoomy) 6.dp else 4.dp
@@ -201,8 +244,13 @@ fun ChordSheetScreen(
                 val plainBottomDp = if (useRoomy) 3.dp else 2.dp
                 val rowGapDp = if (useRoomy) 6.dp else 2.dp
 
-                val finalFixedDp = headerEstDp + topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
-                val barHeightDp = ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
+                val barHeightDp = if (isLandscape && !isEditMode) {
+                    val visFixed = headerEstDp + (topBandDp * minOf(topBandCount, targetVisibleRows)) + (plainTopDp * (targetVisibleRows - minOf(topBandCount, targetVisibleRows)).coerceAtLeast(0)) + (rowGapDp * (targetVisibleRows - 1)) + 8.dp
+                    ((maxHeight - visFixed) / targetVisibleRows).coerceIn(48.dp, 68.dp)
+                } else {
+                    val finalFixedDp = headerEstDp + topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
+                    ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
+                }
                 val minColsPerRow = maxOf(4, editableSong.barsPerLine)
 
                 LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(rowGapDp)) {
@@ -280,20 +328,12 @@ fun ChordSheetScreen(
                                         editBeatSlots = beatCount, selectedBeatSlot = selSlot,
                                         reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
                                         barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
-                                        transposeSemitones = effectiveShift, targetFifths = effectiveFifths,
+                                        transposeSemitones = effectiveShift, targetFifths = effectiveFifths, sourceFifths = editableSong.originalFifths,
                                         annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
                                         chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
                                         chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
-                                        onSlotClick = { sIdx ->
-                                            editorCursor = EditorCursor(globalIdx, 0)
-                                            rhythmSelectedSlot = sIdx
-                                            editorTabMode = EditorTabMode.RHYTHM
-                                        },
-                                        onBeatCellClick = { bIdx ->
-                                            editorCursor = EditorCursor(globalIdx, bIdx)
-                                            awaitingBass = false
-                                            editorTabMode = EditorTabMode.CHORDS
-                                        },
+                                        onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM },
+                                        onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editorTabMode = EditorTabMode.CHORDS },
                                         modifier = Modifier.weight(1f)
                                     )
                                 } else {
@@ -314,18 +354,13 @@ fun ChordSheetScreen(
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White) }
                         Text(editableSong.title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextButton(onClick = { showTransposeSheet = true }, contentPadding = PaddingValues(horizontal = 6.dp), colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("\uE262", fontFamily = BravuraFontFamily, fontSize = 17.sp, lineHeight = 14.sp, color = Color.White)
-                                Text("\uE260", fontFamily = BravuraFontFamily, fontSize = 17.sp, lineHeight = 14.sp, color = Color.White)
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            Text(currentKeyLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        IconButton(onClick = { showTransposeSheet = true }) {
+                            TransposeSharpFlatIcon(bravuraTypeface = bravuraTypeface, color = Color.White)
                         }
                         IconButton(onClick = { showMetronomeSheet = true }) {
                             MetronomeIcon(color = if (metPlaying) Color(0xFFFFEE58) else Color.White)
                         }
-                        IconButton(onClick = { showControlsBar = false; isEditMode = true }) {
+                        IconButton(onClick = { enterEditMode() }) {
                             Icon(Icons.Default.Edit, "Modo edición", tint = Color.White)
                         }
                         IconButton(onClick = { showExportSheet = true }) {
@@ -348,7 +383,7 @@ fun ChordSheetScreen(
                     val (updated, stillAwaiting) = ChartEditorOps.inputNote(editableSong, editorCursor, step, awaitingBass)
                     applySongEdit(updated); awaitingBass = stillAwaiting
                 },
-                onToggleAccidental = { alter -> applySongEdit(ChartEditorOps.toggleAccidental(editableSong, editorCursor, alter, awaitingBass)) },
+                onSetAccidental = { alter, toggle -> applySongEdit(ChartEditorOps.setAccidental(editableSong, editorCursor, alter, awaitingBass, toggle)) },
                 onToggleSimpleQuality = { tok -> applySongEdit(ChartEditorOps.toggleSimpleQuality(editableSong, editorCursor, tok)) },
                 onSetQuality = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
                 onTypeChord = { raw -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, ChartEditorOps.parseTypedChord(raw))); awaitingBass = false },
@@ -358,11 +393,12 @@ fun ChordSheetScreen(
                 },
                 onClearChord = { applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, null)); awaitingBass = false },
                 onUndo = { undoEdit() },
+                onDeleteAndShiftLeft = { applySongEdit(ChartEditorOps.deleteCellAndShiftLeft(editableSong, editorCursor)) },
                 onInsertSpace = { applySongEdit(ChartEditorOps.insertSpaceAndShiftRight(editableSong, editorCursor)) },
                 onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta); awaitingBass = false },
                 onSetRepeatMode = { mode -> applySongEdit(ChartEditorOps.setRepeatMode(editableSong, editorCursor.measureIndex, mode)) },
                 onAddMeasure = {
-                    val (updated, nextCursor) = ChartEditorOps.addMeasureAfter(editableSong, editorCursor.measureIndex)
+                    val (updated, nextCursor) = ChartEditorOps.addMeasureBefore(editableSong, editorCursor.measureIndex)
                     applySongEdit(updated); editorCursor = nextCursor
                 },
                 onRemoveMeasure = {
@@ -411,10 +447,7 @@ fun ChordSheetScreen(
                     applySongEdit(editableSong.copy(measures = list))
                 },
                 onSelectRhythmSlot = { rhythmSelectedSlot = it },
-                onChangeRhythmSubdivision = { cnt ->
-                    onChangeMeasureSlots(activeMeasureNum, cnt)
-                    if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1
-                },
+                onChangeRhythmSubdivision = { cnt -> onChangeMeasureSlots(activeMeasureNum, cnt); if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1 },
                 onSetRhythmSymbol = { sIdx, sym, dot, tie -> onSaveAnnotation(activeMeasureNum, sIdx, sym, dot, tie) },
                 onDeleteRhythmSlot = { sIdx -> onDeleteAnnotation(activeMeasureNum, sIdx) },
                 onDone = { isEditMode = false; awaitingBass = false }
@@ -450,7 +483,7 @@ fun ChordSheetScreen(
             onSelectKey = { chosen ->
                 val targetConcertSemi = ((chosen.semitoneFromC - settings.instrument.semitones) % 12 + 12) % 12
                 val shift = ((targetConcertSemi - originalKey.semitoneFromC) % 12 + 12) % 12
-                val baseF = ((chosen.fifths - settings.instrument.fifthsShift + 6) % 12 + 12) % 12 - 6
+                val baseF = chosen.fifths - settings.instrument.fifthsShift
                 transposeSemitones = shift; activeFifths = baseF
                 onSaveTranspose(shift, baseF); showTransposeSheet = false
             },
@@ -468,6 +501,27 @@ fun ChordSheetScreen(
                 ListItem({ Text("Exportar como MusicXML (.musicxml)") }, leadingContent = { Icon(Icons.Default.Code, null) },
                     modifier = Modifier.clickable { showExportSheet = false; onExportXml(transposeSemitones, activeFifths) })
             }
+        }
+    }
+}
+
+@Composable
+private fun TransposeSharpFlatIcon(bravuraTypeface: Typeface, color: Color) {
+    Canvas(Modifier.size(22.dp, 28.dp)) {
+        drawIntoCanvas { canvas ->
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTypeface; textSize = 64f; this.color = color.toArgb() }
+            val sb = Rect(); p.getTextBounds("\uE262", 0, 1, sb)
+            val sharpH = size.height * 0.42f
+            p.textSize = 64f * (sharpH / sb.height().toFloat().coerceAtLeast(1f))
+            p.getTextBounds("\uE262", 0, 1, sb)
+            canvas.nativeCanvas.drawText("\uE262", size.width / 2f - (sb.left + sb.right) / 2f, size.height * 0.25f - (sb.top + sb.bottom) / 2f, p)
+
+            p.textSize = 64f
+            val fb = Rect(); p.getTextBounds("\uE260", 0, 1, fb)
+            val flatH = size.height * 0.46f
+            p.textSize = 64f * (flatH / fb.height().toFloat().coerceAtLeast(1f))
+            p.getTextBounds("\uE260", 0, 1, fb)
+            canvas.nativeCanvas.drawText("\uE260", size.width / 2f - (fb.left + fb.right) / 2f, size.height * 0.74f - (fb.top + fb.bottom) / 2f, p)
         }
     }
 }
