@@ -350,9 +350,21 @@ object ChordRenderer {
     }
 
     private fun computeAccidentalPaint(alter: Int, refCapH: Float, chordTf: Typeface, bravuraTf: Typeface, scaleX: Float, color: Int): Triple<Paint, String, Rect> {
-        val uni = if (alter > 0) "\u266F" else "\u266D"
-        val (tf, glyph) = if (Paint().apply { typeface = chordTf }.hasGlyph(uni)) chordTf to uni else bravuraTf to (if (alter > 0) "\uE262" else "\uE260")
-        val targetH = if (alter < 0) refCapH * 0.54f else refCapH * 0.46f
+        val (tf, glyph) = when {
+            alter >= 2 -> bravuraTf to "\uE263"
+            alter <= -2 -> bravuraTf to "\uE264"
+            else -> {
+                val uni = if (alter > 0) "\u266F" else "\u266D"
+                if (Paint().apply { typeface = chordTf }.hasGlyph(uni)) chordTf to uni
+                else bravuraTf to (if (alter > 0) "\uE262" else "\uE260")
+            }
+        }
+        val targetH = when {
+            alter >= 2 -> refCapH * 0.36f
+            alter <= -2 -> refCapH * 0.54f
+            alter < 0 -> refCapH * 0.54f
+            else -> refCapH * 0.46f
+        }
         val paint = makePaint(tf, 64f, scaleX, color); val bounds = Rect(); paint.getTextBounds(glyph, 0, glyph.length, bounds)
         paint.textSize = 64f * (targetH / bounds.height().toFloat().coerceAtLeast(1f))
         paint.getTextBounds(glyph, 0, glyph.length, bounds)
