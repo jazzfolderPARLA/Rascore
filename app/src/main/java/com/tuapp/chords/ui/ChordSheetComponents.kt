@@ -1,6 +1,5 @@
 package com.tuapp.chords.ui
 
-import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -43,13 +42,14 @@ fun MeasureCell(
     reserveTopSpace: Boolean, reserveAnnSpace: Boolean, reserveBottomSpace: Boolean,
     barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, plainTopDp: Dp = 4.dp,
     bottomBandDp: Dp = 17.dp, plainBottomDp: Dp = 2.dp,
-    transposeSemitones: Int, targetFifths: Int, annotations: List<MeasureAnnotationEntity>,
+    transposeSemitones: Int, targetFifths: Int, sourceFifths: Int? = null,
+    annotations: List<MeasureAnnotationEntity>,
     isEditMode: Boolean, chordFont: FontFamily, chordTypeface: Typeface, bravuraTypeface: Typeface,
     chartBg: Color, chartInk: Color, chartMuted: Color, accentColor: Color,
     onSlotClick: (Int) -> Unit, onBeatCellClick: (Int) -> Unit = {}, modifier: Modifier = Modifier
 ) {
-    val transposedChords = remember(measure.chords, transposeSemitones, targetFifths) {
-        measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths) }
+    val transposedChords = remember(measure.chords, transposeSemitones, targetFifths, sourceFifths) {
+        measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths, sourceFifths) }
     }
     val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
@@ -192,13 +192,7 @@ fun MeasureCell(
                                     midY, barH, chordTypeface, bravuraTypeface, chartInk.toArgb(), hasEndingLabel
                                 )
                             }
-                        } else if (transposedChords.isEmpty()) {
-                            val ncPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                typeface = chordTypeface; textSize = (barH * 0.36f).coerceAtLeast(13.sp.toPx())
-                                color = chartMuted.toArgb(); textAlign = Paint.Align.CENTER
-                            }
-                            nc.drawText("N.C.", (innerLeft + innerRight) / 2f, midY + 5.dp.toPx(), ncPaint)
-                        } else {
+                        } else if (transposedChords.isNotEmpty()) {
                             ChordRenderer.drawMeasureChords(
                                 nc, transposedChords, innerLeft, innerRight, midY, barH,
                                 chordTypeface, bravuraTypeface, chartInk.toArgb(), hasEndingLabel
