@@ -37,18 +37,22 @@ object ChartEditorOps {
         val main = parts[0].trim()
         val bassPart = parts.getOrNull(1)?.trim()
 
-        val rm = Regex("^([A-Ga-g])([#b♯♭]?)(.*)$").find(main) ?: return null
+        val rm = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?)(.*)$").find(main) ?: return null
         val rootStep = rm.groupValues[1].uppercase()
-        val rootAlter = when (rm.groupValues[2]) { "#", "♯" -> 1; "b", "♭" -> -1; else -> 0 }
+        val rootAlter = when (rm.groupValues[2]) {
+            "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#", "♯" -> 1; "b", "♭" -> -1; else -> 0
+        }
         val qual = normalizeTypedQuality(rm.groupValues[3].trim())
 
         var bassStep: String? = null
         var bassAlter = 0
         if (!bassPart.isNullOrBlank()) {
-            val bm = Regex("^([A-Ga-g])([#b♯♭]?)$").find(bassPart)
+            val bm = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?)$").find(bassPart)
             if (bm != null) {
                 bassStep = bm.groupValues[1].uppercase()
-                bassAlter = when (bm.groupValues[2]) { "#", "♯" -> 1; "b", "♭" -> -1; else -> 0 }
+                bassAlter = when (bm.groupValues[2]) {
+                    "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#", "♯" -> 1; "b", "♭" -> -1; else -> 0
+                }
             }
         }
         return ChordSymbol(rootStep, rootAlter, qual, bassStep, bassAlter)
@@ -58,9 +62,9 @@ object ChartEditorOps {
         if (raw.isEmpty()) return ""
         var q = raw.replace("♯", "#").replace("♭", "b").replace("°", "o").replace("^", "Δ")
         q = when {
-            q.startsWith("maj", ignoreCase = false) -> "Δ" + q.removePrefix("maj")
+            q.startsWith("maj") -> "Δ" + q.removePrefix("maj")
             q.startsWith("Maj") -> "Δ" + q.removePrefix("Maj")
-            q.startsWith("MAJ", ignoreCase = true) -> "Δ" + q.substring(3)
+            q.startsWith("MAJ", true) -> "Δ" + q.substring(3)
             q.startsWith("M7") || q.startsWith("M9") || q.startsWith("M13") -> "Δ" + q.substring(1)
             q == "M" -> "Δ"
             q.equals("m7b5", true) || q.equals("m7-5", true) -> "ø7"
@@ -114,13 +118,15 @@ object ChartEditorOps {
         return withChordAt(song, cursor, ChordSymbol(rootStep = step, rootAlter = 0, qualityText = "")) to false
     }
 
-    fun toggleAccidental(song: ParsedSong, cursor: EditorCursor, alter: Int, editingBass: Boolean): ParsedSong {
+    fun setAccidental(song: ParsedSong, cursor: EditorCursor, alter: Int, editingBass: Boolean, toggleIfSame: Boolean = true): ParsedSong {
         val m = song.measures.getOrNull(cursor.measureIndex) ?: return song
         val existing = chordAt(m, cursor.beatSlot)?.chord ?: return song
         val updated = if (editingBass && existing.bassStep != null) {
-            existing.copy(bassAlter = if (existing.bassAlter == alter) 0 else alter)
+            val next = if (toggleIfSame && existing.bassAlter == alter) 0 else alter
+            existing.copy(bassAlter = next)
         } else {
-            existing.copy(rootAlter = if (existing.rootAlter == alter) 0 else alter)
+            val next = if (toggleIfSame && existing.rootAlter == alter) 0 else alter
+            existing.copy(rootAlter = next)
         }
         return withChordAt(song, cursor, updated)
     }
@@ -152,31 +158,63 @@ object ChartEditorOps {
     fun insertSpaceAndShiftRight(song: ParsedSong, cursor: EditorCursor): ParsedSong {
         val measures = song.measures.toMutableList()
         if (cursor.measureIndex !in measures.indices) return song
-        val flat = mutableListOf<Pair<Int, ChordSymbol>>()
+
+        val flatChords = mutableListOf<Pair<Int, ChordSymbol>>()
         var baseOffset = 0
-        val measureStartOffsets = IntArray(measures.size)
+        val startOffsets = IntArray(measures.size)
         for (i in measures.indices) {
-            measureStartOffsets[i] = baseOffset
+            startOffsets[i] = baseOffset
             val cnt = slotsForMeasure(song, i)
             measures[i].chords.forEach { tc ->
                 val localSlot = (tc.beatPosition - 1f).roundToInt().coerceIn(0, cnt - 1)
-                flat.add((baseOffset + localSlot) to tc.chord)
+                flatChords.add((baseOffset + localSlot) to tc.chord)
             }
             baseOffset += cnt
         }
-        val cutGlobal = measureStartOffsets[cursor.measureIndex] + cursor.beatSlot
-        val shifted = flat.map { (gIdx, ch) -> (if (gIdx >= cutGlobal) gIdx + 1 else gIdx) to ch }
-        val maxGlobal = shifted.maxOfOrNull { it.first } ?: 0
+        val cutGlobal = startOffsets[cursor.measureIndex] + cursor.beatSlot
+        val shiftedChords = flatChords.map { (gIdx, ch) -> (if (gIdx >= cutGlobal) gIdx + 1 else gIdx) to ch }
+        val maxGlobal = shiftedChords.maxOfOrNull { it.first } ?: 0
         while (baseOffset <= maxGlobal) {
             val newNum = measures.size + 1
             measures.add(ParsedMeasure(number = newNum, chords = emptyList(), startsNewLine = (newNum - 1) % song.barsPerLine == 0))
             baseOffset += if (song.barsPerLine >= 8) 2 else song.beatsPerMeasure.coerceIn(1, 12)
         }
-        val rebuilt = measures.map { it.copy(chords = emptyList()) }.toMutableList()
+
+        // También desplazar barras/signos de compás cuando el desplazamiento empieza en inicio de compás o empuja un compás lleno
+        val barShifted = measures.toMutableList()
+        val shouldShiftBars = cursor.beatSlot == 0 || run {
+            val m = measures[cursor.measureIndex]
+            val cnt = slotsForMeasure(song, cursor.measureIndex)
+            chordAt(m, cnt - 1) != null
+        }
+        if (shouldShiftBars) {
+            val fromIdx = if (cursor.beatSlot == 0) cursor.measureIndex else cursor.measureIndex + 1
+            if (fromIdx in barShifted.indices) {
+                for (i in barShifted.lastIndex downTo fromIdx + 1) {
+                    val prev = barShifted[i - 1]
+                    barShifted[i] = barShifted[i].copy(
+                        rehearsalMark = prev.rehearsalMark, hasSegno = prev.hasSegno, hasCoda = prev.hasCoda,
+                        hasFermata = prev.hasFermata, bottomText = prev.bottomText, repeatCountText = prev.repeatCountText,
+                        staffText = prev.staffText, repeatMode = prev.repeatMode, repeatStart = prev.repeatStart,
+                        repeatEnd = prev.repeatEnd, doubleBarStart = prev.doubleBarStart, doubleBarEnd = prev.doubleBarEnd,
+                        finalBarEnd = prev.finalBarEnd, endingNumber = prev.endingNumber, endingRole = prev.endingRole
+                    )
+                }
+                val cleared = barShifted[fromIdx]
+                barShifted[fromIdx] = cleared.copy(
+                    rehearsalMark = null, hasSegno = false, hasCoda = false, hasFermata = false,
+                    bottomText = null, repeatCountText = null, staffText = null, repeatMode = MeasureRepeatMode.NONE,
+                    repeatStart = false, repeatEnd = false, doubleBarStart = false, doubleBarEnd = false, finalBarEnd = false,
+                    endingNumber = null, endingRole = EndingSpanRole.NONE
+                )
+            }
+        }
+
+        val rebuilt = barShifted.map { it.copy(chords = emptyList()) }.toMutableList()
         val updatedOffsets = IntArray(rebuilt.size)
         var acc = 0
         for (i in rebuilt.indices) { updatedOffsets[i] = acc; acc += slotsForMeasure(song.copy(measures = rebuilt), i) }
-        for ((gIdx, ch) in shifted) {
+        for ((gIdx, ch) in shiftedChords) {
             var targetM = rebuilt.lastIndex
             for (i in rebuilt.indices) {
                 val nextStart = if (i + 1 < rebuilt.size) updatedOffsets[i + 1] else Int.MAX_VALUE
@@ -189,9 +227,75 @@ object ChartEditorOps {
         return song.copy(measures = rebuilt)
     }
 
-    fun addMeasureAfter(song: ParsedSong, afterIndex: Int): Pair<ParsedSong, EditorCursor> {
+    fun deleteCellAndShiftLeft(song: ParsedSong, cursor: EditorCursor): ParsedSong {
+        val measures = song.measures.toMutableList()
+        if (cursor.measureIndex !in measures.indices) return song
+
+        val curM = measures[cursor.measureIndex]
+        val isMeasureEmpty = curM.chords.isEmpty() && curM.repeatMode == MeasureRepeatMode.NONE
+        val flatChords = mutableListOf<Pair<Int, ChordSymbol>>()
+        var baseOffset = 0
+        val startOffsets = IntArray(measures.size)
+        for (i in measures.indices) {
+            startOffsets[i] = baseOffset
+            val cnt = slotsForMeasure(song, i)
+            measures[i].chords.forEach { tc ->
+                val localSlot = (tc.beatPosition - 1f).roundToInt().coerceIn(0, cnt - 1)
+                flatChords.add((baseOffset + localSlot) to tc.chord)
+            }
+            baseOffset += cnt
+        }
+
+        val cutGlobal = startOffsets[cursor.measureIndex] + cursor.beatSlot
+        val shiftAmount = if (isMeasureEmpty && cursor.beatSlot == 0 && measures.size > 1) {
+            slotsForMeasure(song, cursor.measureIndex)
+        } else 1
+
+        val shiftedChords = flatChords
+            .filterNot { (gIdx, _) -> gIdx in cutGlobal until (cutGlobal + shiftAmount) }
+            .map { (gIdx, ch) -> (if (gIdx >= cutGlobal + shiftAmount) gIdx - shiftAmount else gIdx) to ch }
+
+        val barShifted = measures.toMutableList()
+        if (cursor.beatSlot == 0) {
+            for (i in cursor.measureIndex until barShifted.lastIndex) {
+                val next = barShifted[i + 1]
+                barShifted[i] = barShifted[i].copy(
+                    rehearsalMark = next.rehearsalMark, hasSegno = next.hasSegno, hasCoda = next.hasCoda,
+                    hasFermata = next.hasFermata, bottomText = next.bottomText, repeatCountText = next.repeatCountText,
+                    staffText = next.staffText, repeatMode = next.repeatMode, repeatStart = next.repeatStart,
+                    repeatEnd = next.repeatEnd, doubleBarStart = next.doubleBarStart, doubleBarEnd = next.doubleBarEnd,
+                    finalBarEnd = next.finalBarEnd, endingNumber = next.endingNumber, endingRole = next.endingRole
+                )
+            }
+            val lastIdx = barShifted.lastIndex
+            barShifted[lastIdx] = barShifted[lastIdx].copy(
+                rehearsalMark = null, hasSegno = false, hasCoda = false, hasFermata = false,
+                bottomText = null, repeatCountText = null, staffText = null, repeatMode = MeasureRepeatMode.NONE,
+                repeatStart = false, repeatEnd = false, doubleBarStart = false, doubleBarEnd = false, finalBarEnd = false,
+                endingNumber = null, endingRole = EndingSpanRole.NONE
+            )
+        }
+
+        val rebuilt = barShifted.map { it.copy(chords = emptyList()) }.toMutableList()
+        val updatedOffsets = IntArray(rebuilt.size)
+        var acc = 0
+        for (i in rebuilt.indices) { updatedOffsets[i] = acc; acc += slotsForMeasure(song.copy(measures = rebuilt), i) }
+        for ((gIdx, ch) in shiftedChords) {
+            var targetM = rebuilt.lastIndex
+            for (i in rebuilt.indices) {
+                val nextStart = if (i + 1 < rebuilt.size) updatedOffsets[i + 1] else Int.MAX_VALUE
+                if (gIdx < nextStart) { targetM = i; break }
+            }
+            val localBeat = (gIdx - updatedOffsets[targetM]).coerceAtLeast(0) + 1f
+            val m = rebuilt[targetM]
+            rebuilt[targetM] = m.copy(chords = (m.chords + TimedChord(localBeat, ch)).sortedBy { it.beatPosition })
+        }
+        return song.copy(measures = rebuilt)
+    }
+
+    fun addMeasureBefore(song: ParsedSong, beforeIndex: Int): Pair<ParsedSong, EditorCursor> {
         val list = song.measures.toMutableList()
-        val insertIdx = (afterIndex + 1).coerceIn(0, list.size)
+        val insertIdx = beforeIndex.coerceIn(0, list.size)
         list.add(insertIdx, ParsedMeasure(number = insertIdx + 1, chords = emptyList()))
         val renumbered = list.mapIndexed { idx, m -> m.copy(number = idx + 1, startsNewLine = if (idx == 0) false else m.startsNewLine) }
         return song.copy(measures = renumbered) to EditorCursor(insertIdx, 0)
