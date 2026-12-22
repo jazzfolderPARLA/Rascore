@@ -98,6 +98,21 @@ fun ChordSheetScreen(
     var preEditSnapshot by remember(song) { mutableStateOf(song) }
     val undoStack = remember(song.title) { mutableStateListOf<ParsedSong>() }
 
+    var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
+    var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
+
+    var showControlsBar by remember { mutableStateOf(false) }
+    var showTransposeSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var showMetronomeSheet by remember { mutableStateOf(false) }
+    var showMetadataDialog by remember { mutableStateOf(false) }
+    var isEditMode by remember { mutableStateOf(false) }
+
+    var editorCursor by remember(song.title) { mutableStateOf(EditorCursor(0, 0)) }
+    var editorTabMode by remember { mutableStateOf(EditorTabMode.CHORDS) }
+    var awaitingBass by remember { mutableStateOf(false) }
+    var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
+
     fun enterEditMode() {
         preEditSnapshot = editableSong
         undoStack.clear()
@@ -127,21 +142,6 @@ fun ChordSheetScreen(
         editableSong = prev
         onSaveFullSong(prev)
     }
-
-    var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
-    var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
-
-    var showControlsBar by remember { mutableStateOf(false) }
-    var showTransposeSheet by remember { mutableStateOf(false) }
-    var showExportSheet by remember { mutableStateOf(false) }
-    var showMetronomeSheet by remember { mutableStateOf(false) }
-    var showMetadataDialog by remember { mutableStateOf(false) }
-    var isEditMode by remember { mutableStateOf(false) }
-
-    var editorCursor by remember(song.title) { mutableStateOf(EditorCursor(0, 0)) }
-    var editorTabMode by remember { mutableStateOf(EditorTabMode.CHORDS) }
-    var awaitingBass by remember { mutableStateOf(false) }
-    var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
 
     var metPlaying by remember { mutableStateOf(false) }
     val metBpmState = remember(song.title) { mutableIntStateOf((editableSong.tempo ?: 120).coerceIn(30, 280)) }
