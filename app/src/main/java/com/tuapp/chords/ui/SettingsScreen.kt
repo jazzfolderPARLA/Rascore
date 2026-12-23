@@ -32,6 +32,7 @@ fun SettingsScreen(
 ) {
     var expandInstrument by remember { mutableStateOf(false) }
     var expandTheme by remember { mutableStateOf(false) }
+    var expandLicenses by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -52,7 +53,6 @@ fun SettingsScreen(
         ) {
             if (isBackingUp) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
-            // --- 1. INSTRUMENTO TRANSPOSITOR (desplegable compacto) ---
             Text("Instrumento transpositor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Surface(
                 onClick = { expandInstrument = !expandInstrument },
@@ -84,7 +84,6 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // --- 2. APARIENCIA DE LECTURA (desplegable compacto) ---
             Text("Apariencia de lectura", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             val themeTitle = if (settings.theme == ReadingTheme.DARK_STAGE) "Modo Oscuro Escenario" else "Papel Cálido (Vista descansada)"
             val themeSub = if (settings.theme == ReadingTheme.DARK_STAGE) "Fondo negro sin reflejos, ideal para tocar en directo" else "Tono crema suave sin blanco agresivo"
@@ -117,7 +116,6 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // --- 3. COPIA DE SEGURIDAD ---
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Copia de seguridad (Backup)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("Guarda o restaura todas tus canciones, setlists, órdenes, transposiciones y anotaciones en un único archivo .zip.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -127,6 +125,27 @@ fun SettingsScreen(
                 OutlinedButton(onClick = onRestoreBackupClick, enabled = !isBackingUp, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Restore, null); Spacer(Modifier.width(8.dp)); Text("Restaurar desde copia (.zip)")
                 }
+            }
+
+            HorizontalDivider()
+
+            Surface(
+                onClick = { expandLicenses = !expandLicenses },
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Licencias tipográficas y avisos", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Icon(if (expandLicenses) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+            }
+            AnimatedVisibility(visible = expandLicenses) {
+                Text(
+                    "Esta aplicación utiliza las fuentes musicales Bravura Text y Petaluma Script (Copyright Steinberg Media Technologies GmbH), distribuidas bajo licencia SIL Open Font License 1.1 (OFL-1.1).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         }
     }
