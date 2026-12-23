@@ -270,19 +270,24 @@ object ChordRenderer {
     }
 
     private fun measureChord(chord: ChordSymbol, baseSize: Float, scaleX: Float, chordTf: Typeface, bravuraTf: Typeface): ChordMetrics {
+        if (chord.rootStep == "/") {
+            val w = baseSize * 0.34f
+            return ChordMetrics(chord, baseSize, scaleX, baseSize * 0.68f, -baseSize * 0.68f, 0f, w, 0f, emptyList(), 0f, 0f, w)
+        }
         val rootPaint = makePaint(chordTf, baseSize, scaleX, 0)
         val capBounds = Rect(); rootPaint.getTextBounds("A", 0, 1, capBounds)
         val rootCapH = capBounds.height().toFloat().coerceAtLeast(baseSize * 0.68f)
         val rootWidth = rootPaint.measureText(chord.rootStep)
         val rootAccWidth = if (chord.rootAlter != 0) baseSize * 0.02f + measureAccidentalWidth(chord.rootAlter, rootCapH, chordTf, bravuraTf, scaleX) else 0f
-        val tokens = tokenizeQuality(chord.qualityText)
-        val qualSize = baseSize * 0.58f
-        val qualPaint = makePaint(chordTf, qualSize, scaleX, 0); val halfDimPaint = makePaint(chordTf, baseSize * 0.62f, scaleX, 0); val dimPaint = makePaint(chordTf, baseSize * 0.50f, scaleX, 0)
+        val cleanQual = normalizeTriangle7(chord.qualityText)
+        val tokens = tokenizeQuality(cleanQual)
+        val qualSize = baseSize * 0.48f
+        val qualPaint = makePaint(chordTf, qualSize, scaleX, 0); val halfDimPaint = makePaint(chordTf, baseSize * 0.58f, scaleX, 0); val dimPaint = makePaint(chordTf, baseSize * 0.48f, scaleX, 0)
         var qualW = 0f
         tokens.forEachIndexed { i, tok ->
             if (i > 0 && tok is QualityToken.DimSymbol) qualW += baseSize * 0.02f
             qualW += when (tok) {
-                is QualityToken.MinorDash -> baseSize * 0.28f * scaleX + baseSize * 0.04f
+                is QualityToken.MinorDash -> baseSize * 0.26f * scaleX + baseSize * 0.04f
                 is QualityToken.Text -> qualPaint.measureText(tok.text)
                 is QualityToken.DimSymbol -> {
                     val p = if (tok.symbol == "ø") halfDimPaint else dimPaint
@@ -309,30 +314,41 @@ object ChordRenderer {
     }
 
     private fun drawSingleChord(canvas: Canvas, m: ChordMetrics, startX: Float, baselineY: Float, chordTf: Typeface, bravuraTf: Typeface, color: Int) {
+        if (m.symbol.rootStep == "/") {
+            // Barra oblicua / contenida estrictamente dentro de la celda
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = (m.rootCapH * 0.11f).coerceIn(1.5f, 3.5f); strokeCap = Paint.Cap.ROUND }
+            val topY = baselineY - m.rootCapH * 0.78f
+            val botY = baselineY - m.rootCapH * 0.12f
+            canvas.drawLine(startX + m.rootWidth * 0.18f, botY, startX + m.rootWidth * 0.82f, topY, p)
+            return
+        }
         var cx = startX
         canvas.drawText(m.symbol.rootStep, cx, baselineY, makePaint(chordTf, m.baseSize, m.scaleX, color)); cx += m.rootWidth
         if (m.symbol.rootAlter != 0) {
             cx += m.baseSize * 0.02f
             cx += drawAccidental(canvas, m.symbol.rootAlter, cx, baselineY - m.rootCapH * 0.46f, m.rootCapH, chordTf, bravuraTf, m.scaleX, color)
         }
-        val qualSize = m.baseSize * 0.58f
-        val qualPaint = makePaint(chordTf, qualSize, m.scaleX, color); val halfDimPaint = makePaint(chordTf, m.baseSize * 0.62f, m.scaleX, color); val dimPaint = makePaint(chordTf, m.baseSize * 0.50f, m.scaleX, color)
+        // Todas las tensiones, números y signos en la mitad superior
+        val qualSize = m.baseSize * 0.48f
+        val qualPaint = makePaint(chordTf, qualSize, m.scaleX, color); val halfDimPaint = makePaint(chordTf, m.baseSize * 0.58f, m.scaleX, color); val dimPaint = makePaint(chordTf, m.baseSize * 0.48f, m.scaleX, color)
         val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = (m.rootCapH * 0.095f).coerceAtLeast(1.6f); strokeCap = Paint.Cap.ROUND }
+        val upperBaselineY = baselineY - m.rootCapH * 0.44f
+
         m.qualityTokens.forEachIndexed { i, tok ->
             if (i > 0 && tok is QualityToken.DimSymbol) cx += m.baseSize * 0.02f
             when (tok) {
                 is QualityToken.MinorDash -> {
-                    val dashW = m.baseSize * 0.26f * m.scaleX; val dashY = baselineY - m.rootCapH * 0.28f
-                    canvas.drawLine(cx + m.baseSize * 0.02f, dashY, cx + m.baseSize * 0.02f + dashW, dashY, dashPaint); cx += dashW + m.baseSize * 0.06f
+                    val dashW = m.baseSize * 0.24f * m.scaleX; val dashY = baselineY - m.rootCapH * 0.52f
+                    canvas.drawLine(cx + m.baseSize * 0.02f, dashY, cx + m.baseSize * 0.02f + dashW, dashY, dashPaint); cx += dashW + m.baseSize * 0.05f
                 }
-                is QualityToken.Text -> { canvas.drawText(tok.text, cx, baselineY, qualPaint); cx += qualPaint.measureText(tok.text) }
+                is QualityToken.Text -> { canvas.drawText(tok.text, cx, upperBaselineY, qualPaint); cx += qualPaint.measureText(tok.text) }
                 is QualityToken.DimSymbol -> {
                     val p = if (tok.symbol == "ø") halfDimPaint else dimPaint
                     val b = Rect(); p.getTextBounds(tok.symbol, 0, tok.symbol.length, b)
                     val dy = if (tok.symbol == "ø") (baselineY - m.rootCapH * 0.70f) - (b.top + b.bottom) / 2f else (baselineY - m.rootCapH * 0.56f) - b.bottom
                     canvas.drawText(tok.symbol, cx - b.left + m.baseSize * 0.01f, dy, p); cx += b.width().toFloat() + m.baseSize * 0.03f
                 }
-                is QualityToken.Accidental -> cx += drawAccidental(canvas, tok.alter, cx, baselineY - m.rootCapH * 0.08f, m.rootCapH * 0.68f, chordTf, bravuraTf, m.scaleX, color) + m.baseSize * 0.015f
+                is QualityToken.Accidental -> cx += drawAccidental(canvas, tok.alter, cx, baselineY - m.rootCapH * 0.46f, m.rootCapH * 0.72f, chordTf, bravuraTf, m.scaleX, color) + m.baseSize * 0.015f
             }
         }
         m.symbol.bassStep?.let { bs ->
@@ -349,6 +365,11 @@ object ChordRenderer {
         }
     }
 
+    private fun normalizeTriangle7(q: String): String = when (q) {
+        "Δ7" -> "Δ"; "-Δ7" -> "-Δ"; "oΔ7" -> "oΔ"
+        else -> if (q.startsWith("Δ7") && q.length > 2 && !q[2].isDigit()) "Δ" + q.substring(2) else q
+    }
+
     private fun computeAccidentalPaint(alter: Int, refCapH: Float, chordTf: Typeface, bravuraTf: Typeface, scaleX: Float, color: Int): Triple<Paint, String, Rect> {
         val (tf, glyph) = when {
             alter >= 2 -> bravuraTf to "\uE263"
@@ -360,10 +381,8 @@ object ChordRenderer {
             }
         }
         val targetH = when {
-            alter >= 2 -> refCapH * 0.36f
-            alter <= -2 -> refCapH * 0.54f
-            alter < 0 -> refCapH * 0.54f
-            else -> refCapH * 0.46f
+            alter >= 2 -> refCapH * 0.36f; alter <= -2 -> refCapH * 0.54f
+            alter < 0 -> refCapH * 0.54f; else -> refCapH * 0.46f
         }
         val paint = makePaint(tf, 64f, scaleX, color); val bounds = Rect(); paint.getTextBounds(glyph, 0, glyph.length, bounds)
         paint.textSize = 64f * (targetH / bounds.height().toFloat().coerceAtLeast(1f))
