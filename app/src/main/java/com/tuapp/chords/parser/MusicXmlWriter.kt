@@ -21,7 +21,7 @@ object MusicXmlWriter {
         sb.appendLine("""  <identification>""")
         if (song.composer.isNotBlank()) sb.appendLine("""    <creator type="composer">${esc(song.composer)}</creator>""")
         if (song.style.isNotBlank()) sb.appendLine("""    <creator type="lyricist">${esc(song.style)}</creator>""")
-        sb.appendLine("""    <encoding><software>iReal Pro</software></encoding>""")
+        sb.appendLine("""    <encoding><software>RaScore</software></encoding>""")
         sb.appendLine("""    <miscellaneous><miscellaneous-field name="bars-per-line">${song.barsPerLine}</miscellaneous-field></miscellaneous>""")
         sb.appendLine("""  </identification>""")
         sb.appendLine("""  <part-list><score-part id="P1"><part-name>Lead sheet</part-name></score-part></part-list>""")
