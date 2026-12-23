@@ -1,17 +1,15 @@
 package com.tuapp.chords.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,6 +30,9 @@ fun SettingsScreen(
     onCreateBackupClick: () -> Unit,
     onRestoreBackupClick: () -> Unit
 ) {
+    var expandInstrument by remember { mutableStateOf(false) }
+    var expandTheme by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -40,53 +41,86 @@ fun SettingsScreen(
                     titleContentColor = Color.White,
                     navigationIconContentColor = Color.White
                 ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
                 title = { Text("Ajustes", fontWeight = FontWeight.Bold) }
             )
         }
     ) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (isBackingUp) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Instrumento transpositor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                InstrumentTransposition.entries.forEach { inst ->
-                    ThemeOptionCard(
-                        title = inst.label,
-                        subtitle = inst.subtitle,
-                        icon = { Text(inst.name, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(28.dp)) },
-                        selected = settings.instrument == inst,
-                        onClick = { onSelectInstrument(inst) }
-                    )
+            // --- 1. INSTRUMENTO TRANSPOSITOR (desplegable compacto) ---
+            Text("Instrumento transpositor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Surface(
+                onClick = { expandInstrument = !expandInstrument },
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(settings.instrument.name, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(30.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(settings.instrument.label, fontWeight = FontWeight.SemiBold)
+                        Text(settings.instrument.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (expandInstrument) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+            }
+            AnimatedVisibility(visible = expandInstrument) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InstrumentTransposition.entries.forEach { inst ->
+                        CompactOptionRow(
+                            title = inst.label, subtitle = inst.subtitle,
+                            selected = settings.instrument == inst,
+                            onClick = { onSelectInstrument(inst); expandInstrument = false }
+                        )
+                    }
                 }
             }
 
             HorizontalDivider()
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Apariencia de lectura", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                ThemeOptionCard(
-                    title = "Modo Oscuro Escenario", subtitle = "Fondo negro sin reflejos, ideal para tocar en directo",
-                    icon = { Icon(Icons.Default.DarkMode, null) },
-                    selected = settings.theme == ReadingTheme.DARK_STAGE, onClick = { onSelectTheme(ReadingTheme.DARK_STAGE) }
-                )
-                ThemeOptionCard(
-                    title = "Papel Cálido (Vista descansada)", subtitle = "Tono crema suave sin blanco agresivo, agradable para estudiar",
-                    icon = { Icon(Icons.Default.LightMode, null) },
-                    selected = settings.theme == ReadingTheme.WARM_PAPER, onClick = { onSelectTheme(ReadingTheme.WARM_PAPER) }
-                )
+            // --- 2. APARIENCIA DE LECTURA (desplegable compacto) ---
+            Text("Apariencia de lectura", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            val themeTitle = if (settings.theme == ReadingTheme.DARK_STAGE) "Modo Oscuro Escenario" else "Papel Cálido (Vista descansada)"
+            val themeSub = if (settings.theme == ReadingTheme.DARK_STAGE) "Fondo negro sin reflejos, ideal para tocar en directo" else "Tono crema suave sin blanco agresivo"
+            Surface(
+                onClick = { expandTheme = !expandTheme },
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (settings.theme == ReadingTheme.DARK_STAGE) Icons.Default.DarkMode else Icons.Default.LightMode, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(themeTitle, fontWeight = FontWeight.SemiBold)
+                        Text(themeSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (expandTheme) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+            }
+            AnimatedVisibility(visible = expandTheme) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactOptionRow("Modo Oscuro Escenario", "Fondo negro sin reflejos, ideal para tocar en directo", settings.theme == ReadingTheme.DARK_STAGE) {
+                        onSelectTheme(ReadingTheme.DARK_STAGE); expandTheme = false
+                    }
+                    CompactOptionRow("Papel Cálido (Vista descansada)", "Tono crema suave sin blanco agresivo", settings.theme == ReadingTheme.WARM_PAPER) {
+                        onSelectTheme(ReadingTheme.WARM_PAPER); expandTheme = false
+                    }
+                }
             }
 
             HorizontalDivider()
 
+            // --- 3. COPIA DE SEGURIDAD ---
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Copia de seguridad (Backup)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Guarda o restaura todas tus canciones, setlists, órdenes, transposiciones y anotaciones musicales en un único archivo .zip.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Guarda o restaura todas tus canciones, setlists, órdenes, transposiciones y anotaciones en un único archivo .zip.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = onCreateBackupClick, enabled = !isBackingUp, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Backup, null); Spacer(Modifier.width(8.dp)); Text("Crear copia de seguridad (.zip)")
                 }
@@ -99,16 +133,15 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ThemeOptionCard(title: String, subtitle: String, icon: @Composable () -> Unit, selected: Boolean, onClick: () -> Unit) {
+private fun CompactOptionRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
-        onClick = onClick, shape = MaterialTheme.shapes.medium,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+        onClick = onClick, shape = MaterialTheme.shapes.small,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            icon(); Spacer(Modifier.width(12.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(title, fontWeight = FontWeight.Medium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             RadioButton(selected = selected, onClick = onClick)
