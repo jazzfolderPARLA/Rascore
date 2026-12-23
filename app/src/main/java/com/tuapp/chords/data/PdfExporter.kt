@@ -34,7 +34,6 @@ object PdfExporter {
         runCatching {
             val chordTypeface = ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT
             val bravuraTypeface = ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT
-
             val pdf = PdfDocument()
             var pageNum = 1
             try {
@@ -46,14 +45,11 @@ object PdfExporter {
                     val grids = database.measureGridDao().getGridsForSongOnce(entry.song.id).associate { it.measureNumber to it.slotCount }
                     val effectiveShift = entry.transposeSemitones + instrument.semitones
                     val effectiveFifths = applyInstrumentFifths(entry.targetFifths ?: parsed.originalFifths, instrument)
-
                     pageNum = drawSongPages(pdf, pageNum, parsed, annotations, grids, effectiveShift, effectiveFifths, chordTypeface, bravuraTypeface)
                 }
                 context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
                     ?: throw IllegalStateException("No se pudo guardar el PDF")
-            } finally {
-                pdf.close()
-            }
+            } finally { pdf.close() }
         }
     }
 
@@ -63,8 +59,7 @@ object PdfExporter {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val tf = ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT
-            val pdf = PdfDocument()
-            var pageNum = 1
+            val pdf = PdfDocument(); var pageNum = 1
             var page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
             var canvas = page.canvas
 
@@ -83,34 +78,28 @@ object PdfExporter {
 
             var y = drawTopHeader()
             val fifthsMap = mapOf(0 to "C", 1 to "G", 2 to "D", 3 to "A", 4 to "E", 5 to "B", 6 to "F#", 7 to "C#", 8 to "G#", 10 to "A#", -1 to "F", -2 to "Bb", -3 to "Eb", -4 to "Ab", -5 to "Db", -6 to "Gb")
-            val minorMap = mapOf(0 to "Am", 1 to "Em", 2 to "Bm", 3 to "F#m", 4 to "C#m", 5 to "G#m", 6 to "D#m", -1 to "Dm", -2 to "Gm", -3 to "Cm", -4 to "Fm", -5 to "Bbm", -6 to "Ebm")
+            val minorMap = mapOf(0 to "Am", 1 to "Em", 2 to "Bm", 3 to "F#m", 4 to "C#m", 5 to "G#m", 6 to "D#m", 7 to "A#m", -1 to "Dm", -2 to "Gm", -3 to "Cm", -4 to "Fm", -5 to "Bbm", -6 to "Ebm")
 
             try {
                 items.forEachIndexed { idx, detail ->
                     if (y + 28f > PAGE_H - MARGIN_BOT) {
                         pdf.finishPage(page)
                         page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
-                        canvas = page.canvas
-                        y = drawTopHeader()
+                        canvas = page.canvas; y = drawTopHeader()
                     }
-                    val numStr = "${idx + 1}."
-                    canvas.drawText(numStr, MARGIN_X + 6f, y, numP)
+                    canvas.drawText("${idx + 1}.", MARGIN_X + 6f, y, numP)
                     canvas.drawText(detail.song.title, MARGIN_X + 38f, y, rowP)
-
                     val effFifths = applyInstrumentFifths(detail.item.targetFifths ?: detail.song.originalFifths, instrument)
                     val keyLbl = if (detail.song.isMinor) minorMap[effFifths] else fifthsMap[effFifths]
                     val rightInfo = listOfNotNull(detail.song.composer.takeIf { it.isNotBlank() }, keyLbl).joinToString("  •  ")
                     if (rightInfo.isNotBlank()) canvas.drawText(rightInfo, PAGE_W - MARGIN_X - 4f, y, infoP)
-
                     canvas.drawLine(MARGIN_X, y + 7f, PAGE_W - MARGIN_X, y + 7f, lineP)
                     y += 26f
                 }
                 pdf.finishPage(page)
                 context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
                     ?: throw IllegalStateException("No se pudo guardar el PDF")
-            } finally {
-                pdf.close()
-            }
+            } finally { pdf.close() }
         }
     }
 
@@ -128,24 +117,24 @@ object PdfExporter {
         val annByMeasure = annotations.groupBy { it.measureNumber }
         val usableW = PAGE_W - 2f * MARGIN_X - GUTTER_W
         val minCols = maxOf(4, song.barsPerLine)
+        val defBarCells = if (song.barsPerLine >= 8) 2 else song.beatsPerMeasure.coerceIn(1, 12)
 
         rows.forEachIndexed { rIdx, row ->
-            val colsInRow = maxOf(minCols, row.size)
-            val cellW = usableW / colsInRow
+            val hasCustom = row.any { it.customCellCount != null }
+            val totalUnits = if (hasCustom) row.sumOf { (it.customCellCount ?: defBarCells) }.coerceAtLeast(1) else maxOf(minCols, row.size)
             val hasTopMarks = row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || it.hasFermata || !it.staffText.isNullOrBlank() }
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
 
             val topBand = if (hasTopMarks || hasAnyAnn) 20f else 8f
-            val barH = if (colsInRow >= 8) 38f else 44f
+            val barH = if (minCols >= 8) 38f else 44f
             val bottomReserve = if (hasBottomSpace) 19f else 3f
             val rowH = topBand + barH + bottomReserve
 
             if (y + rowH > PAGE_H - MARGIN_BOT) {
                 pdf.finishPage(page)
                 page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
-                canvas = page.canvas
-                y = MARGIN_TOP
+                canvas = page.canvas; y = MARGIN_TOP
             }
 
             val gutterTs = row.firstOrNull()?.timeSignatureChange ?: if (rIdx == 0) (song.beatsPerMeasure to song.beatType) else null
@@ -154,15 +143,19 @@ object PdfExporter {
                 ChordRenderer.drawTimeSignature(canvas, gutterTs.first, gutterTs.second, MARGIN_X + (GUTTER_W - 2f) / 2f, barTop, barTop + barH, chordTf, Color.BLACK, GUTTER_W - 3f)
             }
 
+            var curX = MARGIN_X + GUTTER_W
             for (col in 0 until row.size) {
                 val m = row[col]; val prevM = row.getOrNull(col - 1); val nextM = row.getOrNull(col + 1)
+                val units = if (hasCustom) (m.customCellCount ?: defBarCells) else 1
+                val cellW = usableW * (units.toFloat() / totalUnits.toFloat())
                 val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
                 drawMeasure(
-                    canvas, m, MARGIN_X + GUTTER_W + col * cellW, y, cellW, topBand, barH, bottomReserve,
+                    canvas, m, curX, y, cellW, topBand, barH, bottomReserve,
                     col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar,
                     shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
                     chordTf, bravuraTf
                 )
+                curX += cellW
             }
             y += rowH + 7f
         }
@@ -208,14 +201,10 @@ object PdfExporter {
                 leftBarExtent = (thinX - x) + 9f
             }
             m.doubleBarStart -> {
-                canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP)
-                canvas.drawLine(leftBarX + 3.5f, barTop, leftBarX + 3.5f, barBot, lineP)
+                canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); canvas.drawLine(leftBarX + 3.5f, barTop, leftBarX + 3.5f, barBot, lineP)
                 leftBarExtent = (leftBarX - x) + 6f
             }
-            isFirstCol -> {
-                canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP)
-                leftBarExtent = (leftBarX - x) + 2.5f
-            }
+            isFirstCol -> { canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); leftBarExtent = (leftBarX - x) + 2.5f }
         }
 
         val timeSig = if (isFirstCol) null else m.timeSignatureChange
@@ -326,7 +315,7 @@ object PdfExporter {
             if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
             current.add(m)
             if (!hasExplicit && current.size == maxCols) { rows.add(current); current = mutableListOf() }
-            else if (hasExplicit && current.size == 8) { rows.add(current); current = mutableListOf() }
+            else if (hasExplicit && current.size == 16) { rows.add(current); current = mutableListOf() }
         }
         if (current.isNotEmpty()) rows.add(current)
         return rows
