@@ -59,7 +59,7 @@ object MusicXmlParser {
         }
         var title = ""; var composer = ""; var composerFromCreator = false; var style = ""
         var tempo: Int? = null; var tempoBeatUnit = "quarter"; var tempoBeatDot = false
-        var isIRealPro = false; var originalFifths = 0; var isMinor = false
+        var isChordSheetChart = false; var originalFifths = 0; var isMinor = false
         var beats = 4; var beatType = 4; var barsPerLine = 4; var divisions = 1
         var firstPartParsed = false; var firstTimeCaptured = false
         val measures = mutableListOf<ParsedMeasure>()
@@ -68,7 +68,12 @@ object MusicXmlParser {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
                     "work-title", "movement-title" -> if (title.isBlank()) title = MusicXmlTagReaders.cleanText(parser.nextText())
-                    "software", "rights" -> if (MusicXmlTagReaders.cleanText(parser.nextText()).contains("iReal", true)) isIRealPro = true
+                    "software", "rights" -> {
+                        val txt = MusicXmlTagReaders.cleanText(parser.nextText())
+                        if (txt.contains("RaScore", true) || txt.contains("ireal", true) || txt.contains("Lead sheet", true)) {
+                            isChordSheetChart = true
+                        }
+                    }
                     "creator" -> {
                         val type = parser.getAttributeValue(null, "type")
                         val value = MusicXmlTagReaders.cleanText(parser.nextText())
@@ -108,7 +113,7 @@ object MusicXmlParser {
                         if (!firstPartParsed) {
                             firstPartParsed = true
                             parsePart(
-                                parser = parser, isIRealPro = { isIRealPro },
+                                parser = parser, isChordChart = { isChordSheetChart },
                                 onAttributes = { div, fifths, minor, b, bt ->
                                     if (div != null) divisions = div
                                     if (fifths != null) originalFifths = fifths
@@ -142,7 +147,7 @@ object MusicXmlParser {
     }
 
     private fun parsePart(
-        parser: XmlPullParser, isIRealPro: () -> Boolean,
+        parser: XmlPullParser, isChordChart: () -> Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onFirstMeasureFinished: () -> Unit,
         onMeta: (String?, Int?, String?, Boolean?) -> Unit,
@@ -170,7 +175,7 @@ object MusicXmlParser {
             parser.next()
         }
 
-        val modes = resolveRepeatModes(rawList, isIRealPro())
+        val modes = resolveRepeatModes(rawList, isChordChart())
         val endings = resolveEndingSpans(rawList)
         rawList.forEachIndexed { idx, raw ->
             val (endingNum, endingRole) = endings[idx]
@@ -178,7 +183,7 @@ object MusicXmlParser {
         }
     }
 
-    private fun resolveRepeatModes(rawList: List<RawMeasureData>, ireal: Boolean): List<MeasureRepeatMode> {
+    private fun resolveRepeatModes(rawList: List<RawMeasureData>, isChordChart: Boolean): List<MeasureRepeatMode> {
         val modes = MutableList(rawList.size) { MeasureRepeatMode.NONE }
         var activeSpan = 0; var spanStep = 0; var i = 0
         while (i < rawList.size) {
@@ -192,7 +197,7 @@ object MusicXmlParser {
                 spanStep++; i++
             } else if (activeSpan == 1) {
                 modes[i] = MeasureRepeatMode.ONE_BAR; spanStep++; i++
-            } else if (ireal) {
+            } else if (isChordChart) {
                 val nextRaw = rawList.getOrNull(i + 1)
                 val canTwoBar = i >= 2 && nextRaw != null && m.timeSignatureChange == null &&
                     nextRaw.measure.timeSignatureChange == null && nextRaw.endingStart == null && nextRaw.measure.rehearsalMark == null &&
@@ -208,7 +213,6 @@ object MusicXmlParser {
                     i++
                 }
             } else {
-                if (m.chords.isEmpty()) modes[i] = MeasureRepeatMode.ONE_BAR
                 i++
             }
         }
