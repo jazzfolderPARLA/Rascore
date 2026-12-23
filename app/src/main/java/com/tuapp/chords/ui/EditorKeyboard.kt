@@ -1,8 +1,11 @@
 package com.tuapp.chords.ui
 
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,9 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -44,8 +49,9 @@ private enum class EditorPopup { NONE, TENSIONS, ACCIDENTALS, TYPE_CHORD, REPEAT
 @Composable
 fun EditorKeyboard(
     song: ParsedSong, cursor: EditorCursor, tabMode: EditorTabMode, awaitingBass: Boolean, canUndo: Boolean,
+    bravuraTypeface: Typeface,
     rhythmSlotCount: Int, rhythmSelectedSlot: Int, rhythmAnnotations: List<MeasureAnnotationEntity>,
-    onChangeTabMode: (EditorTabMode) -> Unit, onSelectNote: (String) -> Unit,
+    onChangeTabMode: (EditorTabMode) -> Unit, onOpenHandwriting: () -> Unit, onSelectNote: (String) -> Unit,
     onSetAccidental: (alter: Int, toggleIfSame: Boolean) -> Unit,
     onToggleSimpleQuality: (String) -> Unit, onSetQuality: (String) -> Unit, onTypeChord: (String) -> Unit = {},
     onSlash: () -> Unit, onClearChord: () -> Unit, onUndo: () -> Unit,
@@ -73,94 +79,109 @@ fun EditorKeyboard(
     } ?: "—"
 
     Surface(color = panelBg, contentColor = Color.White, shadowElevation = 12.dp, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 5.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(color = keyBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).clickable { activePopup = EditorPopup.TYPE_CHORD }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Surface(color = keyBg, shape = RoundedCornerShape(7.dp), modifier = Modifier.weight(1f).clickable { activePopup = EditorPopup.TYPE_CHORD }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)) {
                         Text(
-                            text = "C.${cursor.measureIndex + 1} • P.${cursor.beatSlot + 1}  $chordPreview",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            text = "C.${cursor.measureIndex + 1}·P.${cursor.beatSlot + 1} $chordPreview",
+                            fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
                             color = if (awaitingBass) Color(0xFFFFD54F) else Color.White,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                         )
-                        Icon(Icons.Default.Edit, "Escribir acorde", tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Edit, "Escribir", tint = Color(0xFFFFD54F), modifier = Modifier.size(14.dp))
                     }
                 }
+                Box(
+                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onOpenHandwriting() },
+                    contentAlignment = Alignment.Center
+                ) { FountainPenIcon(Color(0xFFFFD54F)) }
+
                 listOf(EditorTabMode.CHORDS to "Acordes", EditorTabMode.RHYTHM to "Rítmica", EditorTabMode.TEXT to "Texto").forEach { (mode, label) ->
                     Box(
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (tabMode == mode) orange else keyBg)
-                            .clickable { onChangeTabMode(mode) }.padding(horizontal = 8.dp, vertical = 6.dp)
-                    ) { Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                        modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(if (tabMode == mode) orange else keyBg)
+                            .clickable { onChangeTabMode(mode) }.padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                 }
-                IconButton(onClick = onDone, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Check, "Guardar", tint = Color(0xFFFFD54F)) }
+                IconButton(onClick = onDone, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Check, "Guardar", tint = Color(0xFFFFD54F), modifier = Modifier.size(18.dp)) }
             }
 
             when (tabMode) {
                 EditorTabMode.CHORDS -> {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Column(modifier = Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf("A", "B", "C").forEach { n -> EdKey(n, keyBg, Modifier.weight(1f)) { onSelectNote(n) } }
+                                listOf("A", "B", "C").forEach { n -> EdKey(n, keyBg, Modifier.weight(1f), 19.sp) { onSelectNote(n) } }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf("D", "E", "F").forEach { n -> EdKey(n, keyBg, Modifier.weight(1f)) { onSelectNote(n) } }
+                                listOf("D", "E", "F").forEach { n -> EdKey(n, keyBg, Modifier.weight(1f), 19.sp) { onSelectNote(n) } }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                EdKey("G", keyBg, Modifier.weight(1f)) { onSelectNote("G") }
-                                EdKey("/", if (awaitingBass) orange else keyAltBg, Modifier.weight(1f)) { onSlash() }
-                                Box(
-                                    modifier = Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { onClearChord() },
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.AutoMirrored.Filled.Backspace, "Borrar", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                EdKey("G", keyBg, Modifier.weight(1f), 19.sp) { onSelectNote("G") }
+                                EdKey("/", if (awaitingBass) orange else keyAltBg, Modifier.weight(1f), 20.sp) { onSlash() }
+                                Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onClearChord() }, contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Filled.Backspace, "Borrar", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
-                        Column(modifier = Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+
+                        Column(modifier = Modifier.weight(1.45f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                EdKey("♯", keyAltBg, Modifier.weight(0.7f)) { onSetAccidental(1, true) }
-                                EdKey("♭", keyAltBg, Modifier.weight(0.7f)) { onSetAccidental(-1, true) }
-                                EdKey("♮𝄪", keyAltBg, Modifier.weight(0.75f), fontSize = 12.sp) { activePopup = EditorPopup.ACCIDENTALS }
-                                EdKey("Tens. ▾", orange.copy(alpha = 0.9f), Modifier.weight(1.25f), fontSize = 11.5.sp) { activePopup = EditorPopup.TENSIONS }
+                                Box(Modifier.weight(0.75f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onSetAccidental(1, true) }, contentAlignment = Alignment.Center) {
+                                    BravuraCenteredGlyph("\uE262", bravuraTypeface, Color.White, 0.72f)
+                                }
+                                Box(Modifier.weight(0.75f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onSetAccidental(-1, true) }, contentAlignment = Alignment.Center) {
+                                    BravuraCenteredGlyph("\uE260", bravuraTypeface, Color.White, 0.76f)
+                                }
+                                Box(Modifier.weight(0.85f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.ACCIDENTALS }, contentAlignment = Alignment.Center) {
+                                    BravuraCenteredGlyph("\uE261\uE263", bravuraTypeface, Color.White, 0.62f)
+                                }
+                                EdKey("Tens. ▾", orange.copy(alpha = 0.92f), Modifier.weight(1.25f), 11.5.sp) { activePopup = EditorPopup.TENSIONS }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                EdKey("-", keyAltBg, Modifier.weight(1f)) { onToggleSimpleQuality("-") }
-                                EdKey("+", keyAltBg, Modifier.weight(1f)) { onToggleSimpleQuality("+") }
-                                EdKey("o", keyAltBg, Modifier.weight(1f)) { onToggleSimpleQuality("o") }
-                                EdKey("ø", keyAltBg, Modifier.weight(1f)) { onToggleSimpleQuality("ø") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                EdKey("-", keyAltBg, Modifier.weight(1f), 22.sp) { onToggleSimpleQuality("-") }
+                                EdKey("+", keyAltBg, Modifier.weight(1f), 21.sp) { onToggleSimpleQuality("+") }
+                                EdKey("o", keyAltBg, Modifier.weight(1f), 20.sp) { onToggleSimpleQuality("o") }
+                                EdKey("ø", keyAltBg, Modifier.weight(1f), 20.sp) { onToggleSimpleQuality("ø") }
+                                EdKey("7", keyAltBg, Modifier.weight(1f), 19.sp) { onToggleSimpleQuality("7") }
+                                EdKey("Δ", keyAltBg, Modifier.weight(1f), 19.sp) { onToggleSimpleQuality("Δ") }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(
-                                    modifier = Modifier.weight(0.8f).height(38.dp).clip(RoundedCornerShape(8.dp))
+                                    modifier = Modifier.weight(0.8f).height(33.dp).clip(RoundedCornerShape(7.dp))
                                         .background(if (canUndo) keyAltBg else keyBg.copy(alpha = 0.45f)).clickable(enabled = canUndo) { onUndo() },
                                     contentAlignment = Alignment.Center
                                 ) { Icon(Icons.AutoMirrored.Filled.Undo, "Deshacer", tint = if (canUndo) Color.White else Color.Gray, modifier = Modifier.size(18.dp)) }
-                                Box(
-                                    modifier = Modifier.weight(0.85f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { onDeleteAndShiftLeft() },
-                                    contentAlignment = Alignment.Center
-                                ) { FatArrowIcon(pointRight = false, color = Color.White) }
-                                Box(
-                                    modifier = Modifier.weight(0.85f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { onInsertSpace() },
-                                    contentAlignment = Alignment.Center
-                                ) { FatArrowIcon(pointRight = true, color = Color.White) }
-                                EdKey("Escribir", orange.copy(alpha = 0.85f), Modifier.weight(1.1f), fontSize = 11.sp) { activePopup = EditorPopup.TYPE_CHORD }
+                                Box(Modifier.weight(0.9f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onDeleteAndShiftLeft() }, contentAlignment = Alignment.Center) {
+                                    FatArrowIcon(pointRight = false, color = Color.White)
+                                }
+                                Box(Modifier.weight(0.9f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onInsertSpace() }, contentAlignment = Alignment.Center) {
+                                    FatArrowIcon(pointRight = true, color = Color.White)
+                                }
+                                EdKey("Escribir", orange.copy(alpha = 0.85f), Modifier.weight(1.1f), 11.sp) { activePopup = EditorPopup.TYPE_CHORD }
                             }
                         }
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.REPEATS }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.REPEATS }, contentAlignment = Alignment.Center) {
                             RepeatMeasureIcon(doubleBar = false, color = Color.White)
                         }
-                        EdKey("+ Compás", keyAltBg, Modifier.weight(1.15f), fontSize = 11.sp) { activePopup = EditorPopup.MEASURE_TS }
-                        Box(Modifier.weight(0.95f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SIGNS }, contentAlignment = Alignment.Center) {
-                            Text("\uE047", fontFamily = BravuraFontFamily, fontSize = 18.sp, color = Color.White)
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.MEASURE_TS }, contentAlignment = Alignment.Center) {
+                            BravuraCenteredGlyph("\uE08B", bravuraTypeface, Color.White, 0.78f)
                         }
-                        Box(Modifier.weight(0.95f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.ENDINGS }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SIGNS }, contentAlignment = Alignment.Center) {
+                            BravuraCenteredGlyph("\uE047", bravuraTypeface, Color.White, 0.78f)
+                        }
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.ENDINGS }, contentAlignment = Alignment.Center) {
                             FirstEndingIcon(color = Color.White)
                         }
-                        EdKey("|  ||  {:", keyAltBg, Modifier.weight(1f), fontSize = 11.sp) { activePopup = EditorPopup.BARLINES }
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.BARLINES }, contentAlignment = Alignment.Center) {
+                            BarlinePreviewIcon(BarIconType.DOUBLE, Color.White)
+                        }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         NavArrowButton("Anterior", true, keyBg, Modifier.weight(1f)) { onMoveCursor(-1) }
                         NavArrowButton("Siguiente", false, orange, Modifier.weight(1f)) { onMoveCursor(1) }
                     }
@@ -176,10 +197,10 @@ fun EditorKeyboard(
                         FilterChip(selected = !isBottom, onClick = { isBottom = false }, label = { Text("Encima del compás") })
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        presets.take(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), fontSize = 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } }
+                        presets.take(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        presets.drop(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), fontSize = 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } }
+                        presets.drop(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(
@@ -199,15 +220,15 @@ fun EditorKeyboard(
                     val curAnn = rhythmAnnotations.find { it.slotIndex == rhythmSelectedSlot }
                     val curDot = curAnn?.hasDot ?: false; val curTie = curAnn?.hasTieToNext ?: false
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Compás ${cursor.measureIndex + 1} • Casilla ${rhythmSelectedSlot + 1}/$rhythmSlotCount", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Compás ${cursor.measureIndex + 1} • Casilla ${rhythmSelectedSlot + 1}/$rhythmSlotCount", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(3, 4, 6, 8, 9, 12).forEach { c ->
                                 Box(modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (rhythmSlotCount == c) orange else keyBg).clickable { onChangeRhythmSubdivision(c) }.padding(horizontal = 6.dp, vertical = 3.dp)) {
                                     Text("$c", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
-                            IconButton(onClick = { onDeleteRhythmSlot(rhythmSelectedSlot) }, enabled = curAnn != null, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Delete, "Borrar", tint = if (curAnn != null) Color(0xFFFF8A80) else Color.Gray, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { onDeleteRhythmSlot(rhythmSelectedSlot) }, enabled = curAnn != null, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Default.Delete, "Borrar", tint = if (curAnn != null) Color(0xFFFF8A80) else Color.Gray, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -215,11 +236,14 @@ fun EditorKeyboard(
                         for (s in 0 until rhythmSlotCount) {
                             val ann = rhythmAnnotations.find { it.slotIndex == s }; val sel = s == rhythmSelectedSlot
                             Box(
-                                modifier = Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(6.dp)).background(when { sel -> orange; ann != null -> keyAltBg; else -> keyBg }).clickable { onSelectRhythmSlot(s) },
+                                modifier = Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(when { sel -> orange.copy(alpha = 0.25f); ann != null -> keyAltBg; else -> keyBg })
+                                    .border(if (sel) 2.dp else 0.dp, if (sel) orange else Color.Transparent, RoundedCornerShape(6.dp))
+                                    .clickable { onSelectRhythmSlot(s) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (ann != null) RhythmGlyph(ann.symbolType, Color.White, 14.sp, ann.hasDot, Modifier.size(20.dp))
-                                else Text("${s + 1}", fontSize = 10.sp, color = Color.White)
+                                else Text("${s + 1}", fontSize = 10.sp, color = Color.White, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
                             }
                         }
                     }
@@ -227,7 +251,7 @@ fun EditorKeyboard(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             rowSyms.forEach { sym ->
                                 Box(
-                                    modifier = Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(7.dp)).background(if (curAnn?.symbolType == sym) orange else keyBg).clickable { onSetRhythmSymbol(rhythmSelectedSlot, sym, curDot, curTie) },
+                                    modifier = Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(7.dp)).background(if (curAnn?.symbolType == sym) orange else keyBg).clickable { onSetRhythmSymbol(rhythmSelectedSlot, sym, curDot, curTie) },
                                     contentAlignment = Alignment.Center
                                 ) { RhythmGlyph(sym, Color.White, 16.sp, false, Modifier.size(24.dp)) }
                             }
@@ -245,12 +269,15 @@ fun EditorKeyboard(
 
     if (activePopup == EditorPopup.ACCIDENTALS) {
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
-            Column(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Alteraciones", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onSetAccidental(0, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("♮  Becuadro", fontSize = 15.sp) }
-                    OutlinedButton(onClick = { onSetAccidental(2, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("\uE263  Doble ♯", fontFamily = BravuraFontFamily, fontSize = 18.sp) }
-                    OutlinedButton(onClick = { onSetAccidental(-2, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("\uE264  Doble ♭", fontFamily = BravuraFontFamily, fontSize = 18.sp) }
+            Row(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { onSetAccidental(0, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(56.dp)) {
+                    Text("\uE261", fontFamily = BravuraFontFamily, fontSize = 30.sp)
+                }
+                OutlinedButton(onClick = { onSetAccidental(2, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(56.dp)) {
+                    Text("\uE263", fontFamily = BravuraFontFamily, fontSize = 30.sp)
+                }
+                OutlinedButton(onClick = { onSetAccidental(-2, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(56.dp)) {
+                    Text("\uE264", fontFamily = BravuraFontFamily, fontSize = 30.sp)
                 }
             }
         }
@@ -263,7 +290,7 @@ fun EditorKeyboard(
             onDismissRequest = { activePopup = EditorPopup.NONE }, title = { Text("Escribir acorde") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(typed, { typed = it }, label = { Text("Ej: F#m7b5, BbΔ7, G/B, E-7") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(typed, { typed = it }, label = { Text("Ej: F#m7b5, BbΔ, G/B, E-7") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(
                         text = if (typed.isBlank()) "Vacío o N.C. borra la casilla"
                         else previewParsed?.let { "Resultado: ${ChordTransposer.formatChordText(it, true)}" } ?: "Formato no reconocido",
@@ -301,14 +328,13 @@ fun EditorKeyboard(
     if (activePopup == EditorPopup.REPEATS) {
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Repetición de compás", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Button(onClick = { onSetRepeatMode(MeasureRepeatMode.ONE_BAR); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) {
-                    RepeatMeasureIcon(doubleBar = false, color = Color.White); Spacer(Modifier.width(8.dp)); Text("1 compás")
+                Button(onClick = { onSetRepeatMode(MeasureRepeatMode.ONE_BAR); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth().height(48.dp)) {
+                    RepeatMeasureIcon(doubleBar = false, color = Color.White)
                 }
-                Button(onClick = { onSetRepeatMode(MeasureRepeatMode.TWO_BAR_FIRST); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) {
-                    RepeatMeasureIcon(doubleBar = true, color = Color.White); Spacer(Modifier.width(8.dp)); Text("2 compases")
+                Button(onClick = { onSetRepeatMode(MeasureRepeatMode.TWO_BAR_FIRST); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth().height(48.dp)) {
+                    RepeatMeasureIcon(doubleBar = true, color = Color.White)
                 }
-                OutlinedButton(onClick = { onSetRepeatMode(MeasureRepeatMode.NONE); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar repetición") }
+                OutlinedButton(onClick = { onSetRepeatMode(MeasureRepeatMode.NONE); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar") }
             }
         }
     }
@@ -318,10 +344,15 @@ fun EditorKeyboard(
         var num by remember { mutableIntStateOf(curTs.first) }; var den by remember { mutableIntStateOf(curTs.second) }
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Compases y Métrica", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onAddMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("+ Compás (izq.)") }
-                    OutlinedButton(onClick = { onRemoveMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f), enabled = song.measures.size > 1) { Text("Borrar compás") }
+                    Button(onClick = { onAddMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(44.dp)) {
+                        Text("\uE08B", fontFamily = BravuraFontFamily, fontSize = 24.sp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("+", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { onRemoveMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(44.dp), enabled = song.measures.size > 1) {
+                        Icon(Icons.Default.Delete, "Borrar compás")
+                    }
                 }
                 HorizontalDivider()
                 Text("Numerador (2..12):", style = MaterialTheme.typography.labelLarge)
@@ -342,7 +373,7 @@ fun EditorKeyboard(
                     }
                 }
                 Button(onClick = { onSetTimeSignature(num, den); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) {
-                    Text("Aplicar métrica $num/$den en compás ${cursor.measureIndex + 1}")
+                    Text("$num/$den")
                 }
             }
         }
@@ -352,16 +383,16 @@ fun EditorKeyboard(
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onToggleSegno(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(52.dp)) {
-                        Text("\uE047", fontFamily = BravuraFontFamily, fontSize = 24.sp)
+                    OutlinedButton(onClick = { onToggleSegno(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(54.dp)) {
+                        Text("\uE047", fontFamily = BravuraFontFamily, fontSize = 28.sp)
                     }
-                    OutlinedButton(onClick = { onToggleCoda(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(52.dp)) {
-                        Text("\uE048", fontFamily = BravuraFontFamily, fontSize = 24.sp)
+                    OutlinedButton(onClick = { onToggleCoda(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(54.dp)) {
+                        Text("\uE048", fontFamily = BravuraFontFamily, fontSize = 28.sp)
                     }
-                    OutlinedButton(onClick = { onToggleFermata(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(52.dp)) {
-                        Text("\uE4C0", fontFamily = BravuraFontFamily, fontSize = 24.sp)
+                    OutlinedButton(onClick = { onToggleFermata(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(54.dp)) {
+                        Text("\uE4C0", fontFamily = BravuraFontFamily, fontSize = 28.sp)
                     }
-                    OutlinedButton(onClick = { onToggleFine(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(52.dp)) {
+                    OutlinedButton(onClick = { onToggleFine(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(54.dp)) {
                         Text("FINE", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
@@ -380,56 +411,120 @@ fun EditorKeyboard(
         var customText by remember { mutableStateOf("") }
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Casillas de repetición", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Casillas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { onSetEnding("1"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("1") }
-                    Button(onClick = { onSetEnding("2"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("2") }
-                    Button(onClick = { onSetEnding("3"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("3") }
-                    FilledTonalButton(onClick = { customMode = !customMode }, Modifier.weight(1.3f)) { Text("Usuario") }
+                    Button(onClick = { onSetEnding("1"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("1", fontWeight = FontWeight.Bold) }
+                    Button(onClick = { onSetEnding("2"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("2", fontWeight = FontWeight.Bold) }
+                    Button(onClick = { onSetEnding("3"); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("3", fontWeight = FontWeight.Bold) }
+                    FilledTonalButton(onClick = { customMode = !customMode }, Modifier.weight(1.4f)) { Text("Usuario") }
                 }
                 if (customMode) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(customText, { customText = it }, label = { Text("Número o dejar vacío") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(customText, { customText = it }, label = { Text("Número o vacío") }, singleLine = true, modifier = Modifier.weight(1f))
                         Button(onClick = { onSetEnding(customText.trim()); activePopup = EditorPopup.NONE }) { Text("Poner") }
                     }
                 }
-                OutlinedButton(onClick = { onSetEnding(null); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar casilla") }
+                OutlinedButton(onClick = { onSetEnding(null); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar") }
             }
         }
     }
 
     if (activePopup == EditorPopup.BARLINES) {
+        val barColor = MaterialTheme.colorScheme.onSurface
         ModalBottomSheet(onDismissRequest = { activePopup = EditorPopup.NONE }) {
-            Column(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Barra izquierda del compás", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { onSetLeftBar(false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("Simple |") }
-                    OutlinedButton(onClick = { onSetLeftBar(false, true); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("Doble ||") }
-                    Button(onClick = { onSetLeftBar(true, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f)) { Text("Rep. {:") }
+            Column(Modifier.fillMaxWidth().padding(20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Barra izquierda", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onSetLeftBar(false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.SINGLE, barColor) }
+                    OutlinedButton(onClick = { onSetLeftBar(false, true); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.DOUBLE, barColor) }
+                    OutlinedButton(onClick = { onSetLeftBar(true, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.REPEAT_START, barColor) }
                 }
-                Text("Barra derecha del compás", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { onSetRightBar(false, false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("Simple |") }
-                    OutlinedButton(onClick = { onSetRightBar(false, true, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("Doble ||") }
-                    Button(onClick = { onSetRightBar(true, false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("Rep. :}") }
-                    Button(onClick = { onSetRightBar(false, false, true); activePopup = EditorPopup.NONE }, Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("Final ||") }
+                Text("Barra derecha", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onSetRightBar(false, false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.SINGLE, barColor) }
+                    OutlinedButton(onClick = { onSetRightBar(false, true, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.DOUBLE, barColor) }
+                    OutlinedButton(onClick = { onSetRightBar(true, false, false); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.REPEAT_END, barColor) }
+                    OutlinedButton(onClick = { onSetRightBar(false, false, true); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(50.dp)) { BarlinePreviewIcon(BarIconType.FINAL, barColor) }
                 }
             }
         }
     }
 }
 
+private enum class BarIconType { SINGLE, DOUBLE, REPEAT_START, REPEAT_END, FINAL }
+
+@Composable
+private fun BarlinePreviewIcon(type: BarIconType, color: Color) {
+    Canvas(Modifier.size(28.dp)) {
+        val w = size.width; val h = size.height
+        val top = h * 0.12f; val bot = h * 0.88f; val bh = bot - top
+        val thin = 1.6.dp.toPx(); val thick = 3.6.dp.toPx(); val dotR = 2.2.dp.toPx()
+        when (type) {
+            BarIconType.SINGLE -> drawLine(color, Offset(w * 0.5f, top), Offset(w * 0.5f, bot), strokeWidth = thin)
+            BarIconType.DOUBLE -> {
+                drawLine(color, Offset(w * 0.40f, top), Offset(w * 0.40f, bot), strokeWidth = thin)
+                drawLine(color, Offset(w * 0.60f, top), Offset(w * 0.60f, bot), strokeWidth = thin)
+            }
+            BarIconType.REPEAT_START -> {
+                drawRect(color, Offset(w * 0.24f, top), Size(thick, bh))
+                drawLine(color, Offset(w * 0.50f, top), Offset(w * 0.50f, bot), strokeWidth = thin)
+                drawCircle(color, dotR, Offset(w * 0.72f, top + bh * 0.36f))
+                drawCircle(color, dotR, Offset(w * 0.72f, top + bh * 0.64f))
+            }
+            BarIconType.REPEAT_END -> {
+                drawCircle(color, dotR, Offset(w * 0.28f, top + bh * 0.36f))
+                drawCircle(color, dotR, Offset(w * 0.28f, top + bh * 0.64f))
+                drawLine(color, Offset(w * 0.50f, top), Offset(w * 0.50f, bot), strokeWidth = thin)
+                drawRect(color, Offset(w * 0.76f - thick, top), Size(thick, bh))
+            }
+            BarIconType.FINAL -> {
+                drawLine(color, Offset(w * 0.38f, top), Offset(w * 0.38f, bot), strokeWidth = thin)
+                drawRect(color, Offset(w * 0.62f - thick * 0.5f, top), Size(thick, bh))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BravuraCenteredGlyph(glyph: String, tf: Typeface, color: Color, heightRatio: Float) {
+    Canvas(Modifier.fillMaxSize().padding(2.dp)) {
+        drawIntoCanvas { canvas ->
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 64f; this.color = color.toArgb() }
+            val b = Rect(); p.getTextBounds(glyph, 0, glyph.length, b)
+            p.textSize = 64f * ((size.height * heightRatio) / b.height().toFloat().coerceAtLeast(1f))
+            p.getTextBounds(glyph, 0, glyph.length, b)
+            if (b.width() > size.width * 0.85f && b.width() > 1) {
+                p.textSize *= ((size.width * 0.85f) / b.width())
+                p.getTextBounds(glyph, 0, glyph.length, b)
+            }
+            canvas.nativeCanvas.drawText(glyph, size.width / 2f - (b.left + b.right) / 2f, size.height / 2f - (b.top + b.bottom) / 2f, p)
+        }
+    }
+}
+
+@Composable
+private fun FountainPenIcon(color: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val w = size.width; val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.78f, h * 0.10f); lineTo(w * 0.90f, h * 0.22f)
+            lineTo(w * 0.36f, h * 0.76f); lineTo(w * 0.14f, h * 0.86f); lineTo(w * 0.24f, h * 0.64f); close()
+        }
+        drawPath(path, color = color, style = Stroke(width = 1.6.dp.toPx()))
+    }
+}
+
 @Composable
 private fun FatArrowIcon(pointRight: Boolean, color: Color) {
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(Modifier.size(18.dp)) {
         val w = size.width; val h = size.height
         val path = Path().apply {
             if (pointRight) {
-                moveTo(w * 0.12f, h * 0.34f); lineTo(w * 0.56f, h * 0.34f); lineTo(w * 0.56f, h * 0.14f)
-                lineTo(w * 0.90f, h * 0.50f); lineTo(w * 0.56f, h * 0.86f); lineTo(w * 0.56f, h * 0.66f); lineTo(w * 0.12f, h * 0.66f); close()
+                moveTo(w * 0.10f, h * 0.34f); lineTo(w * 0.56f, h * 0.34f); lineTo(w * 0.56f, h * 0.14f)
+                lineTo(w * 0.92f, h * 0.50f); lineTo(w * 0.56f, h * 0.86f); lineTo(w * 0.56f, h * 0.66f); lineTo(w * 0.10f, h * 0.66f); close()
             } else {
-                moveTo(w * 0.88f, h * 0.34f); lineTo(w * 0.44f, h * 0.34f); lineTo(w * 0.44f, h * 0.14f)
-                lineTo(w * 0.10f, h * 0.50f); lineTo(w * 0.44f, h * 0.86f); lineTo(w * 0.44f, h * 0.66f); lineTo(w * 0.88f, h * 0.66f); close()
+                moveTo(w * 0.90f, h * 0.34f); lineTo(w * 0.44f, h * 0.34f); lineTo(w * 0.44f, h * 0.14f)
+                lineTo(w * 0.08f, h * 0.50f); lineTo(w * 0.44f, h * 0.86f); lineTo(w * 0.44f, h * 0.66f); lineTo(w * 0.90f, h * 0.66f); close()
             }
         }
         drawPath(path, color = color)
@@ -442,13 +537,11 @@ private fun RepeatMeasureIcon(doubleBar: Boolean, color: Color) {
         val w = size.width; val h = size.height; val sw = 2.dp.toPx()
         if (!doubleBar) {
             drawLine(color, Offset(w * 0.25f, h * 0.80f), Offset(w * 0.75f, h * 0.20f), strokeWidth = sw, cap = StrokeCap.Round)
-            drawCircle(color, radius = 2.dp.toPx(), center = Offset(w * 0.26f, h * 0.32f))
-            drawCircle(color, radius = 2.dp.toPx(), center = Offset(w * 0.74f, h * 0.68f))
+            drawCircle(color, 2.dp.toPx(), Offset(w * 0.26f, h * 0.32f)); drawCircle(color, 2.dp.toPx(), Offset(w * 0.74f, h * 0.68f))
         } else {
             drawLine(color, Offset(w * 0.20f, h * 0.80f), Offset(w * 0.55f, h * 0.20f), strokeWidth = sw, cap = StrokeCap.Round)
             drawLine(color, Offset(w * 0.45f, h * 0.80f), Offset(w * 0.80f, h * 0.20f), strokeWidth = sw, cap = StrokeCap.Round)
-            drawCircle(color, radius = 1.9.dp.toPx(), center = Offset(w * 0.18f, h * 0.32f))
-            drawCircle(color, radius = 1.9.dp.toPx(), center = Offset(w * 0.82f, h * 0.68f))
+            drawCircle(color, 1.9.dp.toPx(), Offset(w * 0.18f, h * 0.32f)); drawCircle(color, 1.9.dp.toPx(), Offset(w * 0.82f, h * 0.68f))
         }
     }
 }
@@ -460,30 +553,26 @@ private fun FirstEndingIcon(color: Color) {
         drawLine(color, Offset(w * 0.16f, h * 0.22f), Offset(w * 0.16f, h * 0.76f), strokeWidth = sw)
         drawLine(color, Offset(w * 0.16f, h * 0.22f), Offset(w * 0.88f, h * 0.22f), strokeWidth = sw)
         drawIntoCanvas { canvas ->
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color.toArgb(); textSize = h * 0.52f; isFakeBoldText = true }
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color.toArgb(); textSize = h * 0.54f; isFakeBoldText = true }
             canvas.nativeCanvas.drawText("1.", w * 0.28f, h * 0.78f, p)
         }
     }
 }
 
 @Composable
-private fun EdKey(text: String, bg: Color, modifier: Modifier = Modifier, fontSize: androidx.compose.ui.unit.TextUnit = 15.sp, onClick: () -> Unit) {
-    Box(
-        modifier = modifier.height(38.dp).clip(RoundedCornerShape(8.dp)).background(bg).clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) { Text(text, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+private fun EdKey(text: String, bg: Color, modifier: Modifier = Modifier, fontSize: androidx.compose.ui.unit.TextUnit = 16.sp, onClick: () -> Unit) {
+    Box(modifier = modifier.height(33.dp).clip(RoundedCornerShape(7.dp)).background(bg).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
 private fun NavArrowButton(label: String, isLeft: Boolean, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier.height(38.dp).clip(RoundedCornerShape(8.dp)).background(bg).clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = modifier.height(32.dp).clip(RoundedCornerShape(7.dp)).background(bg).clickable { onClick() }, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (isLeft) Icon(Icons.AutoMirrored.Filled.ArrowBack, label, tint = Color.White, modifier = Modifier.size(16.dp))
-            Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            if (!isLeft) Icon(Icons.AutoMirrored.Filled.ArrowForward, label, tint = Color.White, modifier = Modifier.size(16.dp))
+            if (isLeft) Icon(Icons.AutoMirrored.Filled.ArrowBack, label, tint = Color.White, modifier = Modifier.size(15.dp))
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            if (!isLeft) Icon(Icons.AutoMirrored.Filled.ArrowForward, label, tint = Color.White, modifier = Modifier.size(15.dp))
         }
     }
 }
