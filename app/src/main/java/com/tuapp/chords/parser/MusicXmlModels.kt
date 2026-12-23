@@ -26,7 +26,8 @@ data class ParsedMeasure(
     val finalBarEnd: Boolean = false,
     val endingNumber: String? = null,
     val endingRole: EndingSpanRole = EndingSpanRole.NONE,
-    val timeSignatureChange: Pair<Int, Int>? = null
+    val timeSignatureChange: Pair<Int, Int>? = null,
+    val customCellCount: Int? = null
 )
 
 data class ParsedSong(
@@ -157,11 +158,8 @@ internal object MusicXmlTagReaders {
                     "ending" -> {
                         val type = parser.getAttributeValue(null, "type")?.lowercase()
                         val rawNum = parser.getAttributeValue(null, "number")?.trim()?.removeSuffix(".")
-                        if (type == "start" && rawNum != null) {
-                            endingStart = if (rawNum == "0") "" else rawNum
-                        } else if (type == "stop" || type == "discontinue") {
-                            endingStop = true
-                        }
+                        if (type == "start" && rawNum != null) endingStart = if (rawNum == "0") "" else rawNum
+                        else if (type == "stop" || type == "discontinue") endingStop = true
                     }
                 }
             }
@@ -230,7 +228,10 @@ internal object MusicXmlTagReaders {
     }
 
     private fun normalizeQualityText(raw: String): String = when (raw) {
-        "maj7", "Maj7", "M7", "ma7" -> "Δ"; "maj9", "Maj9", "M9" -> "Δ9"; "maj13", "Maj13", "M13" -> "Δ13"
+        "maj7", "Maj7", "M7", "ma7", "Δ7" -> "Δ"
+        "-Δ7", "mMaj7", "mM7" -> "-Δ"
+        "oΔ7" -> "oΔ"
+        "maj9", "Maj9", "M9" -> "Δ9"; "maj13", "Maj13", "M13" -> "Δ13"
         "m" -> "-"; "m7" -> "-7"; "m6" -> "-6"; "m9" -> "-9"; "m11" -> "-11"; "m13" -> "-13"
         "m7b5" -> "ø"; "dim", "°" -> "o"; "dim7", "°7" -> "o7"
         else -> raw
