@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +89,7 @@ fun AnnotationPickerSheet(
     val hasDot = currentDraft?.hasDot ?: false
     val hasTie = currentDraft?.hasTie ?: false
     val subdivisionOptions = listOf(3, 4, 6, 8, 9, 12)
+    val orange = Color(0xFFE66000)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -100,7 +102,6 @@ fun AnnotationPickerSheet(
                     Icon(Icons.Default.Delete, "Borrar casilla", tint = if (currentDraft != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
                 }
             }
-
             Text("Subdivisión del compás:", style = MaterialTheme.typography.labelLarge)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 subdivisionOptions.forEach { count ->
@@ -112,8 +113,7 @@ fun AnnotationPickerSheet(
                     ) { Text("$count", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                 }
             }
-
-            Text("Casillas del compás (toca para editar varias):", style = MaterialTheme.typography.labelLarge)
+            Text("Casillas del compás:", style = MaterialTheme.typography.labelLarge)
             (0 until slotCount).toList().chunked(6).forEach { rowSlots ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowSlots.forEach { s ->
@@ -122,14 +122,15 @@ fun AnnotationPickerSheet(
                         OutlinedButton(
                             onClick = { selectedSlot = s },
                             modifier = Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(horizontal = 2.dp),
+                            border = if (isSel) BorderStroke(2.dp, orange) else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             colors = when {
-                                isSel -> ButtonDefaults.buttonColors()
+                                isSel -> ButtonDefaults.outlinedButtonColors(containerColor = orange.copy(alpha = 0.22f))
                                 slotDraft != null -> ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
                                 else -> ButtonDefaults.outlinedButtonColors()
                             }
                         ) {
                             if (slotDraft != null) {
-                                RhythmGlyph(slotDraft.symbol, if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary, 16.sp, slotDraft.hasDot, Modifier.size(22.dp))
+                                RhythmGlyph(slotDraft.symbol, MaterialTheme.colorScheme.primary, 16.sp, slotDraft.hasDot, Modifier.size(22.dp))
                             } else {
                                 Text("${s + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
@@ -138,7 +139,6 @@ fun AnnotationPickerSheet(
                     repeat(6 - rowSlots.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-
             MusicSymbolType.entries.chunked(5).forEach { rowSymbols ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowSymbols.forEach { sym ->
@@ -158,7 +158,6 @@ fun AnnotationPickerSheet(
                     repeat(5 - rowSymbols.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilterChip(
                     selected = hasDot,
@@ -172,18 +171,10 @@ fun AnnotationPickerSheet(
                     label = { Text("Con ligadura") }, modifier = Modifier.weight(1f)
                 )
             }
-
             Button(
                 onClick = {
                     val result = draftSlots.entries.filter { it.key in 0 until slotCount }.sortedBy { it.key }.map { (slotIdx, d) ->
-                        MeasureAnnotationEntity(
-                            songId = 0L,
-                            measureNumber = measureNumber,
-                            slotIndex = slotIdx,
-                            symbolType = d.symbol,
-                            hasDot = d.hasDot,
-                            hasTieToNext = d.hasTie
-                        )
+                        MeasureAnnotationEntity(songId = 0L, measureNumber = measureNumber, slotIndex = slotIdx, symbolType = d.symbol, hasDot = d.hasDot, hasTieToNext = d.hasTie)
                     }
                     onSaveAll(slotCount, result)
                 },
