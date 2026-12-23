@@ -6,8 +6,7 @@ import kotlin.math.roundToInt
 object MusicXmlWriter {
 
     fun writeSongToFile(song: ParsedSong, localXmlPath: String) {
-        val xml = toMusicXml(song)
-        File(localXmlPath).writeText(xml)
+        File(localXmlPath).writeText(toMusicXml(song))
     }
 
     fun toMusicXml(song: ParsedSong): String {
@@ -29,7 +28,8 @@ object MusicXmlWriter {
         sb.appendLine("""  <part id="P1">""")
 
         song.measures.forEachIndexed { idx, m ->
-            sb.appendLine("""    <measure number="${idx + 1}">""")
+            val cellAttr = if (m.customCellCount != null) """ cell-count="${m.customCellCount}"""" else ""
+            sb.appendLine("""    <measure number="${idx + 1}"$cellAttr>""")
             if (m.startsNewLine && idx > 0) sb.appendLine("""      <print new-system="yes"/>""")
             m.timeSignatureChange?.let { curBeats = it.first; curBeatType = it.second }
 
@@ -38,9 +38,7 @@ object MusicXmlWriter {
                 sb.appendLine("""        <divisions>$div</divisions>""")
                 sb.appendLine("""        <key><fifths>${song.originalFifths}</fifths><mode>${if (song.isMinor) "minor" else "major"}</mode></key>""")
             }
-            if (idx == 0 || m.timeSignatureChange != null) {
-                sb.appendLine("""        <time><beats>$curBeats</beats><beat-type>$curBeatType</beat-type></time>""")
-            }
+            if (idx == 0 || m.timeSignatureChange != null) sb.appendLine("""        <time><beats>$curBeats</beats><beat-type>$curBeatType</beat-type></time>""")
             when (m.repeatMode) {
                 MeasureRepeatMode.ONE_BAR -> sb.appendLine("""        <measure-repeat type="start">1</measure-repeat>""")
                 MeasureRepeatMode.TWO_BAR_FIRST -> sb.appendLine("""        <measure-repeat type="start">2</measure-repeat>""")
@@ -88,7 +86,8 @@ object MusicXmlWriter {
             }
 
             val beatTicks = (div * 4) / curBeatType
-            val totalTicks = (curBeats * beatTicks).coerceAtLeast(div)
+            val measureBeats = m.customCellCount ?: curBeats
+            val totalTicks = (measureBeats * beatTicks).coerceAtLeast(div)
             val sortedChords = m.chords.sortedBy { it.beatPosition }
             if (sortedChords.isEmpty()) {
                 sb.appendLine("""      <note><rest/><duration>$totalTicks</duration></note>""")
