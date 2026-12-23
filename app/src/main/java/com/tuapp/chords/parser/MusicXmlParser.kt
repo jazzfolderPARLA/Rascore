@@ -17,17 +17,12 @@ object MusicXmlParser {
     )
 
     fun parseFromBytes(rawBytes: ByteArray, fileName: String): Pair<ParsedSong, String> {
-        val xmlBytes = if (fileName.endsWith(".mxl", ignoreCase = true) || isZipHeader(rawBytes)) {
-            extractXmlFromMxl(rawBytes)
-        } else {
-            rawBytes
-        }
+        val xmlBytes = if (fileName.endsWith(".mxl", ignoreCase = true) || isZipHeader(rawBytes)) extractXmlFromMxl(rawBytes) else rawBytes
         val song = parseXmlStream(ByteArrayInputStream(xmlBytes), fallbackTitle = fileName.substringBeforeLast("."))
         return song to xmlBytes.decodeToString()
     }
 
-    private fun isZipHeader(bytes: ByteArray): Boolean =
-        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
+    private fun isZipHeader(bytes: ByteArray): Boolean = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
 
     private fun extractXmlFromMxl(mxlBytes: ByteArray): ByteArray {
         val entries = mutableMapOf<String, ByteArray>()
@@ -51,9 +46,7 @@ object MusicXmlParser {
     private fun parseContainerRootFile(stream: InputStream): String? {
         val parser = Xml.newPullParser().apply { setInput(stream, null) }
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") {
-                return parser.getAttributeValue(null, "full-path")
-            }
+            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") return parser.getAttributeValue(null, "full-path")
             parser.next()
         }
         return null
@@ -64,7 +57,6 @@ object MusicXmlParser {
             setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
             setInput(stream, null)
         }
-
         var title = ""; var composer = ""; var composerFromCreator = false; var style = ""
         var tempo: Int? = null; var tempoBeatUnit = "quarter"; var tempoBeatDot = false
         var isIRealPro = false; var originalFifths = 0; var isMinor = false
@@ -76,9 +68,7 @@ object MusicXmlParser {
             if (parser.eventType == XmlPullParser.START_TAG) {
                 when (parser.name) {
                     "work-title", "movement-title" -> if (title.isBlank()) title = MusicXmlTagReaders.cleanText(parser.nextText())
-                    "software", "rights" -> {
-                        if (MusicXmlTagReaders.cleanText(parser.nextText()).contains("iReal", true)) isIRealPro = true
-                    }
+                    "software", "rights" -> if (MusicXmlTagReaders.cleanText(parser.nextText()).contains("iReal", true)) isIRealPro = true
                     "creator" -> {
                         val type = parser.getAttributeValue(null, "type")
                         val value = MusicXmlTagReaders.cleanText(parser.nextText())
@@ -134,12 +124,9 @@ object MusicXmlParser {
                                         if (foundDot != null) tempoBeatDot = foundDot
                                     }
                                 },
-                                currentDivisions = { divisions },
-                                measuresOut = measures
+                                currentDivisions = { divisions }, measuresOut = measures
                             )
-                        } else {
-                            MusicXmlTagReaders.skipTag(parser)
-                        }
+                        } else MusicXmlTagReaders.skipTag(parser)
                     }
                 }
             }
@@ -168,8 +155,9 @@ object MusicXmlParser {
             if (parser.eventType == XmlPullParser.START_TAG && parser.name == "measure") {
                 val isFirst = rawList.isEmpty()
                 val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (rawList.size + 1)
+                val customCells = parser.getAttributeValue(null, "cell-count")?.toIntOrNull()?.coerceIn(1, 16)
                 val parsed = parseMeasure(
-                    parser, measureNum, isFirst,
+                    parser, measureNum, customCells, isFirst,
                     onAttributes = { div, fifths, minor, b, bt ->
                         onAttributes(div, fifths, minor, b, bt)
                         if (b != null && bt != null) lastTime = b to bt
@@ -264,7 +252,7 @@ object MusicXmlParser {
         a.size == b.size && a.indices.all { a[it].chord == b[it].chord }
 
     private fun parseMeasure(
-        parser: XmlPullParser, measureNumber: Int, isFirstMeasure: Boolean,
+        parser: XmlPullParser, measureNumber: Int, customCells: Int?, isFirstMeasure: Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onMeta: (String?, Int?, String?, Boolean?) -> Unit,
         currentDivisions: () -> Int, lastKnownTime: Pair<Int, Int>?
@@ -353,7 +341,7 @@ object MusicXmlParser {
                 repeatCountText = repeatCountText, staffText = extraTexts.distinct().joinToString(" ").ifBlank { null },
                 startsNewLine = startsNewLine, repeatStart = repeatStart, repeatEnd = repeatEnd,
                 doubleBarStart = doubleBarStart, doubleBarEnd = doubleBarEnd, finalBarEnd = finalBarEnd,
-                timeSignatureChange = timeChange
+                timeSignatureChange = timeChange, customCellCount = customCells
             ),
             repeatStartCount = repeatStartCount, repeatStop = repeatStop, endingStart = endingStart, endingStop = endingStop
         )
