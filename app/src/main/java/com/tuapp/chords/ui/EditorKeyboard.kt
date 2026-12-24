@@ -75,7 +75,6 @@ fun EditorKeyboard(
         val txt = ChordTransposer.formatChordText(it, unicodeAccidentals = true)
         if (awaitingBass && it.bassStep == null) "$txt/" else txt
     } ?: "—"
-    val activeSectionLabel = measure?.rehearsalMark?.takeIf { it.isNotBlank() }
 
     Surface(color = panelBg, contentColor = Color.White, shadowElevation = 12.dp, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -142,9 +141,9 @@ fun EditorKeyboard(
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.REPEATS }, contentAlignment = Alignment.Center) { RepeatMeasureIcon(false, Color.White) }
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.MEASURE_TS }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE08B", bravuraTypeface, Color.White, 0.78f) }
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SIGNS }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE047", bravuraTypeface, Color.White, 0.78f) }
-                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(if (activeSectionLabel != null) orange.copy(alpha = 0.88f) else keyAltBg).clickable { activePopup = EditorPopup.SECTIONS }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SECTIONS }, contentAlignment = Alignment.Center) {
                             Box(Modifier.border(1.4.dp, Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
-                                Text(activeSectionLabel ?: "A", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("A", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.ENDINGS }, contentAlignment = Alignment.Center) { FirstEndingIcon(Color.White) }
@@ -245,9 +244,9 @@ fun EditorKeyboard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(typed, { typed = it }, label = { Text("Ej: F#m7b5, BbΔ, G/B, Csus2, Bbsus4") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text(if (typed.isBlank()) "Vacío o N.C. borra la casilla" else previewParsed?.let { "Resultado: ${ChordTransposer.formatChordText(it, true)}" } ?: "Formato no reconocido",
+                    Text(if (typed.isBlank() || typed.equals("x", true)) "Vacío, x o N.C. borra la casilla" else previewParsed?.let { "Resultado: ${ChordTransposer.formatChordText(it, true)}" } ?: "Formato no reconocido",
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                        color = if (previewParsed != null || typed.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        color = if (previewParsed != null || typed.isBlank() || typed.equals("x", true)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = { Button({ onTypeChord(typed); activePopup = EditorPopup.NONE }) { Text("Poner") } },
@@ -278,6 +277,7 @@ fun EditorKeyboard(
 
     if (activePopup == EditorPopup.SECTIONS) {
         var customSec by remember { mutableStateOf("") }
+        val activeSectionLabel = measure?.rehearsalMark?.takeIf { it.isNotBlank() }
         ModalBottomSheet({ activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Tipo de parte / sección", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
