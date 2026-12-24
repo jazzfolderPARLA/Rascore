@@ -53,6 +53,12 @@ val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
 
 data class KeyChoice(val label: String, val semitoneFromC: Int, val fifths: Int)
 
+private data class EditorSnapshot(
+    val song: ParsedSong,
+    val annotations: List<MeasureAnnotationEntity>,
+    val grids: List<MeasureGridEntity>
+)
+
 private val MajorKeys = listOf(
     KeyChoice("C", 0, 0),    KeyChoice("C#", 1, 7),   KeyChoice("Db", 1, -5), KeyChoice("D", 2, 2),
     KeyChoice("Eb", 3, -3),  KeyChoice("E", 4, 4),    KeyChoice("F", 5, -1),  KeyChoice("F#", 6, 6),
@@ -85,6 +91,7 @@ fun ChordSheetScreen(
     onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit,
     onSaveMetadata: (title: String, composer: String, style: String, bpm: Int?, beatUnit: String, beatDot: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onSaveFullSong: (ParsedSong) -> Unit = {},
+    onSaveFullSongWithExtras: (ParsedSong, List<MeasureAnnotationEntity>, List<MeasureGridEntity>) -> Unit = { s, _, _ -> onSaveFullSong(s) },
     onExportPdf: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
     onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
 ) {
@@ -96,8 +103,10 @@ fun ChordSheetScreen(
     val bravuraTypeface = remember { ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT }
 
     var editableSong by remember(song) { mutableStateOf(song) }
-    var preEditSnapshot by remember(song) { mutableStateOf(song) }
-    val undoStack = remember(song.title) { mutableStateListOf<ParsedSong>() }
+    var editableAnns by remember(song.title, annotations) { mutableStateOf(annotations) }
+    var editableGrids by remember(song.title, measureGrids) { mutableStateOf(measureGrids) }
+    var preEditSnapshot by remember(song.title) { mutableStateOf(EditorSnapshot(song, annotations, measureGrids)) }
+    val undoStack = remember(song.title) { mutableStateListOf<EditorSnapshot>() }
 
     var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
     var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
@@ -116,7 +125,7 @@ fun ChordSheetScreen(
     var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
 
     fun enterEditMode() {
-        preEditSnapshot = editableSong
+        preEditSnapshot = EditorSnapshot(editableSong, editableAnns, editableGrids)
         undoStack.clear()
         showControlsBar = false
         isHandwritingMode = false
@@ -124,8 +133,10 @@ fun ChordSheetScreen(
     }
 
     fun discardAndExitEdit() {
-        editableSong = preEditSnapshot
-        onSaveFullSong(preEditSnapshot)
+        editableSong = preEditSnapshot.song
+        editableAnns = preEditSnapshot.annotations
+        editableGrids = preEditSnapshot.grids
+        onSaveFullSongWithExtras(preEditSnapshot.song, preEditSnapshot.annotations, preEditSnapshot.grids)
         undoStack.clear()
         awaitingBass = false
         isHandwritingMode = false
@@ -135,16 +146,27 @@ fun ChordSheetScreen(
     fun applySongEdit(nextSong: ParsedSong) {
         if (nextSong == editableSong) return
         if (undoStack.size >= 40) undoStack.removeAt(0)
-        undoStack.add(editableSong)
+        undoStack.add(EditorSnapshot(editableSong, editableAnns, editableGrids))
         editableSong = nextSong
         onSaveFullSong(nextSong)
+    }
+
+    fun applyFullEdit(nextSong: ParsedSong, nextAnns: List<MeasureAnnotationEntity>, nextGrids: List<MeasureGridEntity>) {
+        if (undoStack.size >= 40) undoStack.removeAt(0)
+        undoStack.add(EditorSnapshot(editableSong, editableAnns, editableGrids))
+        editableSong = nextSong
+        editableAnns = nextAnns
+        editableGrids = nextGrids
+        onSaveFullSongWithExtras(nextSong, nextAnns, nextGrids)
     }
 
     fun undoEdit() {
         if (undoStack.isEmpty()) return
         val prev = undoStack.removeAt(undoStack.lastIndex)
-        editableSong = prev
-        onSaveFullSong(prev)
+        editableSong = prev.song
+        editableAnns = prev.annotations
+        editableGrids = prev.grids
+        onSaveFullSongWithExtras(prev.song, prev.annotations, prev.grids)
     }
 
     var metPlaying by remember { mutableStateOf(false) }
@@ -184,8 +206,8 @@ fun ChordSheetScreen(
             ?: keyList.firstOrNull { it.semitoneFromC == targetSemi }?.label ?: originalKey.label
     }
 
-    val annotationsByMeasure = remember(annotations) { annotations.groupBy { it.measureNumber } }
-    val gridsByMeasure = remember(measureGrids) { measureGrids.associate { it.measureNumber to it.slotCount } }
+    val annotationsByMeasure = remember(editableAnns) { editableAnns.groupBy { it.measureNumber } }
+    val gridsByMeasure = remember(editableGrids) { editableGrids.associate { it.measureNumber to it.slotCount } }
     val measureRows = remember(editableSong.measures, editableSong.barsPerLine) {
         buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine)
     }
@@ -386,7 +408,7 @@ fun ChordSheetScreen(
                 onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta) },
                 onCommitChord = { sym -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, sym)) },
                 onSetTensionDirectly = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
-                modifier = Modifier.fillMaxHeight(0.50f)
+                modifier = Modifier.fillMaxHeight(0.46f)
             )
         } else if (isEditMode) {
             EditorKeyboard(
@@ -413,29 +435,23 @@ fun ChordSheetScreen(
                 onClearChord = { applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, null)); awaitingBass = false },
                 onUndo = { undoEdit() },
                 onDeleteAndShiftLeft = {
-                    val (updated, nextCursor) = ChartEditorOps.deleteCellAndShiftLeft(editableSong, editorCursor)
-                    applySongEdit(updated); editorCursor = nextCursor
+                    val res = ChartEditorOps.deleteCellAndShiftLeftFull(editableSong, editorCursor, editableAnns, editableGrids)
+                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
                 },
                 onInsertSpace = {
-                    val (updated, nextCursor) = ChartEditorOps.insertSpaceAndShiftRight(editableSong, editorCursor)
-                    applySongEdit(updated); editorCursor = nextCursor
+                    val res = ChartEditorOps.insertSpaceAndShiftRightFull(editableSong, editorCursor, editableAnns, editableGrids)
+                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
                 },
                 onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta); awaitingBass = false },
                 onSetRepeatMode = { mode -> applySongEdit(ChartEditorOps.setRepeatMode(editableSong, editorCursor.measureIndex, mode)) },
                 onAddMeasure = {
-                    val (updated, nextCursor) = ChartEditorOps.addMeasureBefore(editableSong, editorCursor.measureIndex)
-                    applySongEdit(updated); editorCursor = nextCursor
+                    val res = ChartEditorOps.addMeasureBeforeFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
+                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
                 },
                 onRemoveMeasure = {
                     if (editableSong.measures.size > 1) {
-                        val barsPerLine = if (editableSong.barsPerLine >= 8) 8 else 4
-                        val list = editableSong.measures.toMutableList()
-                        list.removeAt(editorCursor.measureIndex)
-                        val renumbered = list.mapIndexed { i, m ->
-                            m.copy(number = i + 1, startsNewLine = i > 0 && i % barsPerLine == 0)
-                        }
-                        applySongEdit(editableSong.copy(measures = renumbered))
-                        editorCursor = EditorCursor(editorCursor.measureIndex.coerceIn(0, renumbered.lastIndex), 0)
+                        val res = ChartEditorOps.removeMeasureFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
+                        applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
                     }
                 },
                 onSetTimeSignature = { num, den -> applySongEdit(ChartEditorOps.setTimeSignature(editableSong, editorCursor.measureIndex, num, den)) },
