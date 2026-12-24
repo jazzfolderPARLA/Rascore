@@ -46,4 +46,5 @@ dependencies {
 
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
 }
