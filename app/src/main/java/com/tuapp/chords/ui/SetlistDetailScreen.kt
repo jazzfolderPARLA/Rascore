@@ -1,6 +1,9 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -13,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,9 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +47,7 @@ fun SetlistDetailScreen(
     setlistId: Long, database: AppDatabase, isBusy: Boolean = false, onBack: () -> Unit,
     onOpenSongAtIndex: (orderedSongs: List<SetlistSongDetail>, index: Int) -> Unit,
     onImportFilesToSetlist: (setlistId: Long) -> Unit = {},
+    onImportFolderToSetlist: (setlistId: Long) -> Unit = {},
     onExportSetlistBundle: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit,
     onExportSetlistPdf: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit,
     onExportSetlistIndexPdf: (setlist: SetlistEntity, items: List<SetlistSongDetail>) -> Unit = { _, _ -> },
@@ -54,6 +59,15 @@ fun SetlistDetailScreen(
     val setlist = allSetlists.find { it.id == setlistId }
     val rawItems by database.setlistDao().observeSetlistItems(setlistId).collectAsState(initial = emptyList())
     val allSongs by database.songDao().observeAllSongs().collectAsState(initial = emptyList())
+
+    val context = LocalContext.current
+    val appIconBitmap = remember(context) {
+        runCatching {
+            val d = context.packageManager.getApplicationIcon(context.applicationInfo)
+            val bmp = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, 72, 72); d.draw(AndroidCanvas(bmp)); bmp.asImageBitmap()
+        }.getOrNull()
+    }
 
     var isEditMode by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
@@ -126,7 +140,7 @@ fun SetlistDetailScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val displayItems = if (isEditMode) dragList else sortedItems
                 if (displayItems.isEmpty()) {
-                    EmptyStateBox("Este setlist está vacío.\nPulsa '+' para agregar desde Biblioteca o importar un archivo.")
+                    EmptyStateBox("Este setlist está vacío.\nPulsa '+' para agregar desde Biblioteca o importar archivos.")
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
                         itemsIndexed(displayItems, key = { _, d -> d.item.id }) { index, detail ->
@@ -200,8 +214,13 @@ fun SetlistDetailScreen(
 
                 if (setlist != null && !isEditMode) {
                     Box(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                        FilledTonalButton({ showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        FilledTonalButton({ showSortMenu = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                            if (appIconBitmap != null) {
+                                Image(appIconBitmap, "RaScore", Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)))
+                            } else {
+                                Icon(Icons.Default.MusicNote, null, Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(7.dp))
                             Text(when (sortMode) { SetlistSortMode.ALPHABETICAL -> "Alfabético ↑"; SetlistSortMode.ALPHABETICAL_DESC -> "Alfabético ↓"; SetlistSortMode.CUSTOM -> "Manual" })
                         }
                         DropdownMenu(showSortMenu, { showSortMenu = false }) {
@@ -221,8 +240,10 @@ fun SetlistDetailScreen(
                 Text("Añadir al setlist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 ListItem({ Text("Añadir desde Biblioteca") }, supportingContent = { Text("Elige canciones ya guardadas en RaScore") },
                     leadingContent = { Icon(Icons.Default.LibraryMusic, null) }, modifier = Modifier.clickable { showPlusSheet = false; showAddSongsDialog = true })
-                ListItem({ Text("Importar archivo (.musicxml, .xml, .mxl, .html, .zip)") }, supportingContent = { Text("Importa a Biblioteca y lo añade directo a este setlist") },
+                ListItem({ Text("Importar archivos (.musicxml, .xml, .mxl, .html, .zip)") }, supportingContent = { Text("Importa a Biblioteca y los añade directo a este setlist") },
                     leadingContent = { Icon(Icons.Default.FileUpload, null) }, modifier = Modifier.clickable { showPlusSheet = false; onImportFilesToSetlist(setlistId) })
+                ListItem({ Text("Importar carpeta entera") }, supportingContent = { Text("Importa todas las partituras de una carpeta a este setlist") },
+                    leadingContent = { Icon(Icons.Default.FolderOpen, null) }, modifier = Modifier.clickable { showPlusSheet = false; onImportFolderToSetlist(setlistId) })
             }
         }
     }
