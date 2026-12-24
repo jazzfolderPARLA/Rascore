@@ -2,6 +2,11 @@ package com.tuapp.chords.parser
 
 import org.xmlpull.v1.XmlPullParser
 
+fun defaultBeatsPerMeasure(beats: Int, beatType: Int): Int = when {
+    beatType == 8 && beats % 3 == 0 && beats >= 6 -> (beats / 3).coerceIn(1, 12)
+    else -> beats.coerceIn(1, 12)
+}
+
 enum class MeasureRepeatMode { NONE, ONE_BAR, TWO_BAR_FIRST, TWO_BAR_SECOND }
 enum class EndingSpanRole { NONE, START, MIDDLE, STOP, SINGLE }
 
@@ -64,6 +69,7 @@ internal data class AttrInfo(
 internal object MusicXmlTagReaders {
 
     private val repeatCountRegex = Regex("^(\\d+\\s*[x×]|[x×]\\s*\\d+)$", RegexOption.IGNORE_CASE)
+    private val bareSusRegex = Regex("sus(?![24])")
 
     fun cleanText(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
 
@@ -223,18 +229,21 @@ internal object MusicXmlTagReaders {
             "ø" + degrees.filter { it != "b5" && !baseQuality.contains(it, true) }.joinToString("")
         } else {
             baseQuality + degrees.filter { !baseQuality.contains(it, true) }.joinToString("")
-        }
+        }.replace(bareSusRegex, "sus4")
         return ChordSymbol(step, rootAlter, qualityFinal, bassStep, bassAlter) to offset
     }
 
-    private fun normalizeQualityText(raw: String): String = when (raw) {
-        "maj7", "Maj7", "M7", "ma7", "Δ7" -> "Δ"
-        "-Δ7", "mMaj7", "mM7" -> "-Δ"
-        "oΔ7" -> "oΔ"
-        "maj9", "Maj9", "M9" -> "Δ9"; "maj13", "Maj13", "M13" -> "Δ13"
-        "m" -> "-"; "m7" -> "-7"; "m6" -> "-6"; "m9" -> "-9"; "m11" -> "-11"; "m13" -> "-13"
-        "m7b5" -> "ø"; "dim", "°" -> "o"; "dim7", "°7" -> "o7"
-        else -> raw
+    private fun normalizeQualityText(raw: String): String {
+        val base = when (raw) {
+            "maj7", "Maj7", "M7", "ma7", "Δ7" -> "Δ"
+            "-Δ7", "mMaj7", "mM7" -> "-Δ"
+            "oΔ7" -> "oΔ"
+            "maj9", "Maj9", "M9" -> "Δ9"; "maj13", "Maj13", "M13" -> "Δ13"
+            "m" -> "-"; "m7" -> "-7"; "m6" -> "-6"; "m9" -> "-9"; "m11" -> "-11"; "m13" -> "-13"
+            "m7b5" -> "ø"; "dim", "°" -> "o"; "dim7", "°7" -> "o7"
+            else -> raw
+        }
+        return base.replace(bareSusRegex, "sus4")
     }
 
     private fun readDegree(parser: XmlPullParser): String? {
