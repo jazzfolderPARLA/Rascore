@@ -1,7 +1,11 @@
 package com.tuapp.chords
 
+import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -110,6 +114,7 @@ class MainActivity : ComponentActivity() {
                 var pendingFolderUri by remember { mutableStateOf<Uri?>(null) }
                 var pendingExport by remember { mutableStateOf<ExportRequest?>(null) }
                 var pendingImportSetlistId by remember { mutableStateOf<Long?>(null) }
+                var pendingImportFolderSetlistId by remember { mutableStateOf<Long?>(null) }
                 val scope = rememberCoroutineScope()
 
                 val openFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -135,7 +140,20 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) pendingFolderUri = uri
+                    val targetSetlistId = pendingImportFolderSetlistId
+                    pendingImportFolderSetlistId = null
+                    if (uri != null) {
+                        if (targetSetlistId != null) {
+                            isBusy = true
+                            scope.launch {
+                                val res = importManager.importFolderIntoSetlist(uri, targetSetlistId)
+                                isBusy = false
+                                Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones al setlist", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            pendingFolderUri = uri
+                        }
+                    }
                 }
 
                 val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
@@ -243,6 +261,37 @@ class MainActivity : ComponentActivity() {
 
                 fun safeFile(name: String) = name.replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]"), "_").take(45)
 
+                fun saveBackupToDownloads(rawName: String) {
+                    val clean = if (rawName.endsWith(".zip", ignoreCase = true)) rawName else "$rawName.zip"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        isBusy = true
+                        val job = scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.Downloads.DISPLAY_NAME, clean)
+                                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RaScore")
+                                }
+                                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: return@withContext Result.failure(IllegalStateException("No se pudo crear el archivo en Descargas"))
+                                val backupRes = BackupManager.exportFullBackup(this@MainActivity, database, uri)
+                                if (backupRes.isFailure) runCatching { contentResolver.delete(uri, null, null) }
+                                backupRes
+                            }
+                            isBusy = false
+                            activeBackupJob = null
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "Copia guardada en Descargas/RaScore/$clean" else "Error: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        activeBackupJob = job
+                    } else {
+                        createBackupLauncher.launch(clean)
+                    }
+                }
+
                 BackHandler(enabled = currentRoute != AppRoute.Home) {
                     currentRoute = when (val route = currentRoute) {
                         is AppRoute.SetlistPager -> AppRoute.SetlistDetail(route.setlistId)
@@ -260,7 +309,7 @@ class MainActivity : ComponentActivity() {
                         onSongsSortChange = { settingsStore.setSongsSortMode(it) },
                         onSetlistsSortChange = { settingsStore.setSetlistsSortMode(it) },
                         onImportFilesClick = { pendingImportSetlistId = null; openFilesLauncher.launch(arrayOf("*/*")) },
-                        onImportFolderClick = { openFolderLauncher.launch(null) },
+                        onImportFolderClick = { pendingImportFolderSetlistId = null; openFolderLauncher.launch(null) },
                         onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
                         onExportSongXml = { s -> pendingExport = ExportRequest.SongXml(s); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") },
                         onExportSetlistPdf = { sl -> pendingExport = ExportRequest.SetlistPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
@@ -279,6 +328,7 @@ class MainActivity : ComponentActivity() {
                             val clean = if (fileName.endsWith(".zip", ignoreCase = true)) fileName else "$fileName.zip"
                             createBackupLauncher.launch(clean)
                         },
+                        onSaveBackupToDownloads = { fileName -> saveBackupToDownloads(fileName) },
                         onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
                         onCancelBackupClick = {
                             activeBackupJob?.cancel()
@@ -304,6 +354,10 @@ class MainActivity : ComponentActivity() {
                         onImportFilesToSetlist = { targetId ->
                             pendingImportSetlistId = targetId
                             openFilesLauncher.launch(arrayOf("*/*"))
+                        },
+                        onImportFolderToSetlist = { targetId ->
+                            pendingImportFolderSetlistId = targetId
+                            openFolderLauncher.launch(null)
                         },
                         onExportSetlistBundle = { sl, items -> pendingExport = ExportRequest.SetlistBundle(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}.zip") },
                         onExportSetlistPdf = { sl, items -> pendingExport = ExportRequest.SetlistPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
@@ -409,6 +463,14 @@ private fun LibraryPagerViewer(
                     scope.launch(Dispatchers.IO) {
                         MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
                         database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
+                    }
+                },
+                onSaveFullSongWithExtras = { updatedSong, updatedAnns, updatedGrids ->
+                    scope.launch(Dispatchers.IO) {
+                        MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
+                        database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
+                        database.annotationDao().replaceAllForSong(songEntity.id, updatedAnns)
+                        database.measureGridDao().replaceAllForSong(songEntity.id, updatedGrids)
                     }
                 },
                 onExportPdf = { shift, fifths -> onExportPdf(songEntity, shift, fifths) },
