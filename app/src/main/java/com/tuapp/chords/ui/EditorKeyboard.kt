@@ -311,7 +311,7 @@ fun EditorKeyboard(
                     Text("Tensiones y calidades", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { onSetQuality(""); activePopup = EditorPopup.NONE }) { Text("Mayor (limpio)") }
                 }
-                IRealTensionOptions.chunked(5).forEach { rowT ->
+ChordTensionOptions.chunked(5).forEach { rowT ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         rowT.forEach { q ->
                             OutlinedButton(onClick = { onSetQuality(q); activePopup = EditorPopup.NONE }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
