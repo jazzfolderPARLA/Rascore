@@ -1,11 +1,21 @@
 package com.tuapp.chords.ui
 
+import com.tuapp.chords.data.MeasureAnnotationEntity
+import com.tuapp.chords.data.MeasureGridEntity
 import com.tuapp.chords.parser.*
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 enum class EditorTabMode { CHORDS, RHYTHM, TEXT }
 
 data class EditorCursor(val measureIndex: Int, val beatSlot: Int)
+
+data class FullShiftResult(
+    val song: ParsedSong,
+    val cursor: EditorCursor,
+    val annotations: List<MeasureAnnotationEntity>,
+    val grids: List<MeasureGridEntity>
+)
 
 val ChordTensionOptions = listOf(
     "Δ", "-7", "ø7", "o7", "7",
@@ -26,13 +36,47 @@ val ChordTensionOptions = listOf(
     "13", "13#11", "13#9", "13b9"
 )
 
+private data class ShiftedRhythmItem(
+    val subFrac: Float,
+    val origGrid: Int,
+    val ann: MeasureAnnotationEntity
+)
+
+private data class FlatBeatCell(
+    val chord: ChordSymbol? = null,
+    val rhythmItems: List<ShiftedRhythmItem> = emptyList(),
+    val repeatStart: Boolean = false,
+    val doubleBarStart: Boolean = false,
+    val rehearsalMark: String? = null,
+    val hasSegno: Boolean = false,
+    val hasCoda: Boolean = false,
+    val hasFermata: Boolean = false,
+    val endingNumber: String? = null,
+    val endingRole: EndingSpanRole = EndingSpanRole.NONE,
+    val staffText: String? = null,
+    val timeSig: Pair<Int, Int>? = null,
+    val repeatMode: MeasureRepeatMode = MeasureRepeatMode.NONE,
+    val repeatEnd: Boolean = false,
+    val doubleBarEnd: Boolean = false,
+    val finalBarEnd: Boolean = false,
+    val bottomText: String? = null,
+    val repeatCountText: String? = null
+) {
+    fun hasAnyContent(): Boolean =
+        chord != null || rhythmItems.isNotEmpty() || repeatStart || doubleBarStart ||
+            rehearsalMark != null || hasSegno || hasCoda || hasFermata || endingNumber != null ||
+            !staffText.isNullOrBlank() || repeatMode != MeasureRepeatMode.NONE ||
+            repeatEnd || doubleBarEnd || finalBarEnd || !bottomText.isNullOrBlank() ||
+            !repeatCountText.isNullOrBlank()
+}
+
 object ChartEditorOps {
 
     private val bareSusRegex = Regex("sus(?![24])")
 
     fun parseTypedChord(rawInput: String): ChordSymbol? {
         val cleaned = rawInput.trim()
-        if (cleaned.isEmpty() || cleaned.equals("N.C.", true) || cleaned.equals("NC", true)) return null
+        if (cleaned.isEmpty() || cleaned.equals("N.C.", true) || cleaned.equals("NC", true) || cleaned.equals("x", true)) return null
         if (cleaned == "/") return ChordSymbol("/", 0, "")
 
         val parts = cleaned.split("/", limit = 2)
@@ -62,7 +106,7 @@ object ChartEditorOps {
 
     private fun normalizeTypedQuality(raw: String): String {
         if (raw.isEmpty()) return ""
-        var q = raw.replace("♯", "#").replace("♭", "b").replace("°", "o").replace("^", "Δ")
+        var q = raw.replace("♯", "#").replace("♭", "b").replace("°", "o").replace("º", "o").replace("^", "Δ")
         q = when {
             q == "maj7" || q == "Maj7" || q == "M7" || q == "Δ7" -> "Δ"
             q.startsWith("maj") -> "Δ" + q.removePrefix("maj")
@@ -158,123 +202,213 @@ object ChartEditorOps {
         }
     }
 
-    fun insertSpaceAndShiftRight(song: ParsedSong, cursor: EditorCursor): Pair<ParsedSong, EditorCursor> {
-        if (song.measures.isEmpty()) return song to cursor
-        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
-        val slotCounts = song.measures.indices.map { slotsForMeasure(song, it) }.toMutableList()
-        val offsets = IntArray(slotCounts.size)
-        var total = 0
-        for (i in slotCounts.indices) {
-            offsets[i] = total
-            total += slotCounts[i]
-        }
+    private fun flattenFull(
+        song: ParsedSong,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): Pair<MutableList<FlatBeatCell>, IntArray> {
+        val annByM = annotations.groupBy { it.measureNumber }
+        val gridByM = grids.associate { it.measureNumber to it.slotCount }
+        val cells = mutableListOf<FlatBeatCell>()
+        val offsets = IntArray(song.measures.size)
 
-        val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
-        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, (total - 1).coerceAtLeast(0))
-
-        val flatChords = MutableList<ChordSymbol?>(total) { null }
         song.measures.forEachIndexed { idx, m ->
-            val cnt = slotCounts[idx]
+            offsets[idx] = cells.size
+            val cnt = slotsForMeasure(song, idx)
+            val mTs = timeSigAt(song, idx)
+            val mGrid = gridByM[m.number] ?: defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
+            val rhythmByCell = MutableList<MutableList<ShiftedRhythmItem>>(cnt) { mutableListOf() }
+
+            annByM[m.number].orEmpty().forEach { ann ->
+                val fracBeat = (ann.slotIndex.toFloat() / mGrid.coerceAtLeast(1)) * cnt
+                val cellIdx = floor(fracBeat).toInt().coerceIn(0, cnt - 1)
+                val subFrac = (fracBeat - cellIdx).coerceIn(0f, 0.999f)
+                rhythmByCell[cellIdx].add(ShiftedRhythmItem(subFrac, mGrid, ann))
+            }
+
             for (s in 0 until cnt) {
-                flatChords[offsets[idx] + s] = chordAt(m, s)?.chord
-            }
-        }
-
-        flatChords.add(g, null)
-        val overflow = flatChords.removeAt(flatChords.lastIndex)
-
-        val measures = song.measures.toMutableList()
-        if (overflow != null) {
-            val lastOldIdx = measures.lastIndex
-            val hadFinal = measures[lastOldIdx].finalBarEnd
-            if (hadFinal) measures[lastOldIdx] = measures[lastOldIdx].copy(finalBarEnd = false)
-            val newSlots = defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType).let {
-                if (song.barsPerLine >= 8) 2 else it
-            }
-            for (k in 0 until barsPerLine) {
-                measures.add(
-                    ParsedMeasure(
-                        number = measures.size + 1,
-                        chords = emptyList(),
-                        startsNewLine = (k == 0),
-                        finalBarEnd = (hadFinal && k == barsPerLine - 1)
+                cells.add(
+                    FlatBeatCell(
+                        chord = chordAt(m, s)?.chord,
+                        rhythmItems = rhythmByCell[s],
+                        repeatStart = if (s == 0) m.repeatStart else false,
+                        doubleBarStart = if (s == 0) m.doubleBarStart else false,
+                        rehearsalMark = if (s == 0) m.rehearsalMark else null,
+                        hasSegno = if (s == 0) m.hasSegno else false,
+                        hasCoda = if (s == 0) m.hasCoda else false,
+                        hasFermata = if (s == 0) m.hasFermata else false,
+                        endingNumber = if (s == 0) m.endingNumber else null,
+                        endingRole = if (s == 0) m.endingRole else EndingSpanRole.NONE,
+                        staffText = if (s == 0) m.staffText else null,
+                        timeSig = if (s == 0) m.timeSignatureChange else null,
+                        repeatMode = if (s == 0) m.repeatMode else MeasureRepeatMode.NONE,
+                        repeatEnd = if (s == cnt - 1) m.repeatEnd else false,
+                        doubleBarEnd = if (s == cnt - 1) m.doubleBarEnd else false,
+                        finalBarEnd = if (s == cnt - 1) m.finalBarEnd else false,
+                        bottomText = if (s == cnt - 1) m.bottomText else null,
+                        repeatCountText = if (s == cnt - 1) m.repeatCountText else null
                     )
                 )
-                slotCounts.add(newSlots)
-                flatChords.add(if (k == 0) overflow else null)
-                repeat(newSlots - 1) { flatChords.add(null) }
             }
         }
-
-        var cursorPos = 0
-        val updatedMeasures = measures.mapIndexed { idx, m ->
-            val cnt = slotCounts[idx]
-            val newChords = mutableListOf<TimedChord>()
-            for (s in 0 until cnt) {
-                flatChords.getOrNull(cursorPos + s)?.let { ch ->
-                    newChords.add(TimedChord(s + 1f, ch))
-                }
-            }
-            cursorPos += cnt
-            m.copy(
-                number = idx + 1,
-                chords = newChords,
-                repeatMode = if (newChords.isNotEmpty() && m.repeatMode != MeasureRepeatMode.NONE) MeasureRepeatMode.NONE else m.repeatMode
-            )
-        }
-
-        val updatedSong = song.copy(measures = updatedMeasures)
-        val nextCursor = moveCursor(updatedSong, EditorCursor(mIdx, cursor.beatSlot), 1)
-        return updatedSong to nextCursor
+        return cells to offsets
     }
 
-    fun deleteCellAndShiftLeft(song: ParsedSong, cursor: EditorCursor): Pair<ParsedSong, EditorCursor> {
-        if (song.measures.isEmpty()) return song to cursor
+    private fun rebuildFull(
+        song: ParsedSong,
+        origSlotCounts: List<Int>,
+        flatCells: MutableList<FlatBeatCell>,
+        targetGlobalCursor: Int
+    ): FullShiftResult {
+        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
+        val newSlotsPerBar = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
+        val slotCounts = origSlotCounts.toMutableList()
+        var capacity = slotCounts.sum()
+
+        while (flatCells.size > capacity) {
+            val tail = flatCells.subList(capacity, flatCells.size)
+            if (tail.none { it.hasAnyContent() }) {
+                while (flatCells.size > capacity) flatCells.removeAt(flatCells.lastIndex)
+                break
+            }
+            repeat(barsPerLine) {
+                slotCounts.add(newSlotsPerBar)
+                capacity += newSlotsPerBar
+            }
+        }
+        while (flatCells.size < capacity) flatCells.add(FlatBeatCell())
+
+        val newMeasures = mutableListOf<ParsedMeasure>()
+        val newAnnotations = mutableListOf<MeasureAnnotationEntity>()
+        val newGrids = mutableListOf<MeasureGridEntity>()
+        var cellCursor = 0
+        var outMeasureIdx = 0
+        var outBeatSlot = 0
+
+        slotCounts.forEachIndexed { idx, cnt ->
+            val mNum = idx + 1
+            val sub = flatCells.subList(cellCursor, cellCursor + cnt)
+            if (targetGlobalCursor in cellCursor until (cellCursor + cnt)) {
+                outMeasureIdx = idx
+                outBeatSlot = targetGlobalCursor - cellCursor
+            }
+
+            val chords = mutableListOf<TimedChord>()
+            var repStart = false; var dblStart = false; var rehearsal: String? = null
+            var hasSegno = false; var hasCoda = false; var hasFermata = false
+            var endingNum: String? = null; var endingRole = EndingSpanRole.NONE
+            var staffTxt: String? = null; var timeSig: Pair<Int, Int>? = null
+            var repMode = MeasureRepeatMode.NONE
+            var repEnd = false; var dblEnd = false; var finEnd = false
+            var botTxt: String? = null; var repCountTxt: String? = null
+
+            val measureRhythms = mutableListOf<Pair<Int, ShiftedRhythmItem>>()
+            sub.forEachIndexed { s, cell ->
+                cell.chord?.let { chords.add(TimedChord(s + 1f, it)) }
+                cell.rhythmItems.forEach { measureRhythms.add(s to it) }
+                if (cell.repeatStart) repStart = true
+                if (cell.doubleBarStart) dblStart = true
+                if (rehearsal == null && cell.rehearsalMark != null) rehearsal = cell.rehearsalMark
+                if (cell.hasSegno) hasSegno = true
+                if (cell.hasCoda) hasCoda = true
+                if (cell.hasFermata) hasFermata = true
+                if (endingNum == null && cell.endingNumber != null) { endingNum = cell.endingNumber; endingRole = cell.endingRole }
+                if (staffTxt == null && !cell.staffText.isNullOrBlank()) staffTxt = cell.staffText
+                if (timeSig == null && cell.timeSig != null) timeSig = cell.timeSig
+                if (repMode == MeasureRepeatMode.NONE && cell.repeatMode != MeasureRepeatMode.NONE) repMode = cell.repeatMode
+                if (cell.repeatEnd) repEnd = true
+                if (cell.doubleBarEnd) dblEnd = true
+                if (cell.finalBarEnd) finEnd = true
+                if (!cell.bottomText.isNullOrBlank()) botTxt = cell.bottomText
+                if (!cell.repeatCountText.isNullOrBlank()) repCountTxt = cell.repeatCountText
+            }
+
+            if (measureRhythms.isNotEmpty()) {
+                val maxOrigGrid = measureRhythms.maxOf { it.second.origGrid }
+                val targetGrid = maxOf(cnt, maxOrigGrid).coerceIn(2, 12)
+                val songId = measureRhythms.first().second.ann.songId
+                newGrids.add(MeasureGridEntity(songId = songId, measureNumber = mNum, slotCount = targetGrid))
+                val usedSlots = mutableSetOf<Int>()
+                measureRhythms.forEach { (beatIdx, item) ->
+                    val slotIdx = (((beatIdx + item.subFrac) / cnt.toFloat()) * targetGrid).roundToInt().coerceIn(0, targetGrid - 1)
+                    if (usedSlots.add(slotIdx)) {
+                        newAnnotations.add(item.ann.copy(id = 0, measureNumber = mNum, slotIndex = slotIdx))
+                    }
+                }
+            }
+
+            newMeasures.add(
+                ParsedMeasure(
+                    number = mNum,
+                    chords = chords,
+                    rehearsalMark = rehearsal,
+                    hasSegno = hasSegno,
+                    hasCoda = hasCoda,
+                    hasFermata = hasFermata,
+                    bottomText = botTxt,
+                    repeatCountText = repCountTxt,
+                    staffText = staffTxt,
+                    repeatMode = if (chords.isNotEmpty() && repMode != MeasureRepeatMode.NONE) MeasureRepeatMode.NONE else repMode,
+                    startsNewLine = idx > 0 && idx % barsPerLine == 0,
+                    repeatStart = repStart,
+                    repeatEnd = repEnd,
+                    doubleBarStart = dblStart,
+                    doubleBarEnd = dblEnd,
+                    finalBarEnd = finEnd,
+                    endingNumber = endingNum,
+                    endingRole = endingRole,
+                    timeSignatureChange = timeSig
+                )
+            )
+            cellCursor += cnt
+        }
+
+        return FullShiftResult(
+            song = song.copy(measures = newMeasures),
+            cursor = EditorCursor(outMeasureIdx.coerceIn(0, (newMeasures.size - 1).coerceAtLeast(0)), outBeatSlot),
+            annotations = newAnnotations,
+            grids = newGrids
+        )
+    }
+
+    fun insertSpaceAndShiftRightFull(
+        song: ParsedSong,
+        cursor: EditorCursor,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.isEmpty()) return FullShiftResult(song, cursor, annotations, grids)
         val slotCounts = song.measures.indices.map { slotsForMeasure(song, it) }
-        val offsets = IntArray(slotCounts.size)
-        var total = 0
-        for (i in slotCounts.indices) {
-            offsets[i] = total
-            total += slotCounts[i]
-        }
-        if (total <= 1) return song to cursor
-
+        val (cells, offsets) = flattenFull(song, annotations, grids)
         val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
-        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, total - 1)
-
-        val flatChords = MutableList<ChordSymbol?>(total) { null }
-        song.measures.forEachIndexed { idx, m ->
-            val cnt = slotCounts[idx]
-            for (s in 0 until cnt) {
-                flatChords[offsets[idx] + s] = chordAt(m, s)?.chord
-            }
-        }
-
-        flatChords.removeAt(g)
-        flatChords.add(null)
-
-        var cursorPos = 0
-        val updatedMeasures = song.measures.mapIndexed { idx, m ->
-            val cnt = slotCounts[idx]
-            val newChords = mutableListOf<TimedChord>()
-            for (s in 0 until cnt) {
-                flatChords.getOrNull(cursorPos + s)?.let { ch ->
-                    newChords.add(TimedChord(s + 1f, ch))
-                }
-            }
-            cursorPos += cnt
-            m.copy(
-                number = idx + 1,
-                chords = newChords,
-                repeatMode = if (newChords.isNotEmpty() && m.repeatMode != MeasureRepeatMode.NONE) MeasureRepeatMode.NONE else m.repeatMode
-            )
-        }
-
-        val updatedSong = song.copy(measures = updatedMeasures)
-        return updatedSong to EditorCursor(mIdx, cursor.beatSlot.coerceIn(0, slotCounts[mIdx] - 1))
+        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, (cells.size - 1).coerceAtLeast(0))
+        cells.add(g, FlatBeatCell())
+        return rebuildFull(song, slotCounts, cells, g + 1)
     }
 
-    fun addMeasureBefore(song: ParsedSong, beforeIndex: Int): Pair<ParsedSong, EditorCursor> {
+    fun deleteCellAndShiftLeftFull(
+        song: ParsedSong,
+        cursor: EditorCursor,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.isEmpty()) return FullShiftResult(song, cursor, annotations, grids)
+        val slotCounts = song.measures.indices.map { slotsForMeasure(song, it) }
+        val (cells, offsets) = flattenFull(song, annotations, grids)
+        if (cells.size <= 1) return FullShiftResult(song, cursor, annotations, grids)
+        val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
+        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, cells.lastIndex)
+        cells.removeAt(g)
+        cells.add(FlatBeatCell())
+        return rebuildFull(song, slotCounts, cells, g)
+    }
+
+    fun addMeasureBeforeFull(
+        song: ParsedSong,
+        beforeIndex: Int,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
         val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
         val list = song.measures.toMutableList()
         val insertIdx = beforeIndex.coerceIn(0, list.size)
@@ -282,12 +416,34 @@ object ChartEditorOps {
         list.add(insertIdx, ParsedMeasure(number = insertIdx + 1, chords = emptyList(), timeSignatureChange = refTime))
         if (insertIdx == 0 && list.size > 1) list[1] = list[1].copy(timeSignatureChange = null)
         val renumbered = list.mapIndexed { idx, m ->
-            m.copy(
-                number = idx + 1,
-                startsNewLine = idx > 0 && idx % barsPerLine == 0
-            )
+            m.copy(number = idx + 1, startsNewLine = idx > 0 && idx % barsPerLine == 0)
         }
-        return song.copy(measures = renumbered) to EditorCursor(insertIdx, 0)
+        val insertMeasureNum = insertIdx + 1
+        val newAnns = annotations.map { a -> if (a.measureNumber >= insertMeasureNum) a.copy(measureNumber = a.measureNumber + 1) else a }
+        val newGrids = grids.map { gr -> if (gr.measureNumber >= insertMeasureNum) gr.copy(measureNumber = gr.measureNumber + 1) else gr }
+        return FullShiftResult(song.copy(measures = renumbered), EditorCursor(insertIdx, 0), newAnns, newGrids)
+    }
+
+    fun removeMeasureFull(
+        song: ParsedSong,
+        removeIndex: Int,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.size <= 1) return FullShiftResult(song, EditorCursor(0, 0), annotations, grids)
+        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
+        val list = song.measures.toMutableList()
+        val idx = removeIndex.coerceIn(0, list.lastIndex)
+        val removeNum = list[idx].number
+        list.removeAt(idx)
+        val renumbered = list.mapIndexed { i, m -> m.copy(number = i + 1, startsNewLine = i > 0 && i % barsPerLine == 0) }
+        val newAnns = annotations.filterNot { it.measureNumber == removeNum }.map { a ->
+            if (a.measureNumber > removeNum) a.copy(measureNumber = a.measureNumber - 1) else a
+        }
+        val newGrids = grids.filterNot { it.measureNumber == removeNum }.map { gr ->
+            if (gr.measureNumber > removeNum) gr.copy(measureNumber = gr.measureNumber - 1) else gr
+        }
+        return FullShiftResult(song.copy(measures = renumbered), EditorCursor(idx.coerceIn(0, renumbered.lastIndex), 0), newAnns, newGrids)
     }
 
     fun setTimeSignature(song: ParsedSong, measureIndex: Int, beats: Int, beatType: Int): ParsedSong {
