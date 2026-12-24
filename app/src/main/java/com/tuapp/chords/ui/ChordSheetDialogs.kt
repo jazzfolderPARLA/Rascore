@@ -88,7 +88,7 @@ fun AnnotationPickerSheet(
     val activeSymbol = currentDraft?.symbol
     val hasDot = currentDraft?.hasDot ?: false
     val hasTie = currentDraft?.hasTie ?: false
-    val subdivisionOptions = listOf(3, 4, 6, 8, 9, 12)
+    val subdivisionOptions = listOf(2, 3, 4, 6, 8, 9, 12)
     val orange = Color(0xFFE66000)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -103,14 +103,14 @@ fun AnnotationPickerSheet(
                 }
             }
             Text("Subdivisión del compás:", style = MaterialTheme.typography.labelLarge)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 subdivisionOptions.forEach { count ->
                     val active = slotCount == count
                     FilledTonalButton(
                         onClick = { slotCount = count; if (selectedSlot >= count) selectedSlot = count - 1 },
                         modifier = Modifier.weight(1f).height(34.dp), contentPadding = PaddingValues(0.dp),
                         colors = if (active) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
-                    ) { Text("$count", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    ) { Text("$count", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
             Text("Casillas del compás:", style = MaterialTheme.typography.labelLarge)
