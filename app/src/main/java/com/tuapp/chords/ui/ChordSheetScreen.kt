@@ -45,6 +45,7 @@ import com.tuapp.chords.R
 import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.ParsedMeasure
 import com.tuapp.chords.parser.ParsedSong
+import com.tuapp.chords.parser.defaultBeatsPerMeasure
 import kotlin.math.abs
 
 val BravuraFontFamily = FontFamily(Font(R.font.bravura_text))
@@ -148,7 +149,9 @@ fun ChordSheetScreen(
 
     var metPlaying by remember { mutableStateOf(false) }
     val metBpmState = remember(song.title) { mutableIntStateOf((editableSong.tempo ?: 120).coerceIn(30, 280)) }
-    val metBeatsState = remember(song.title) { mutableIntStateOf(editableSong.beatsPerMeasure.coerceIn(1, 7)) }
+    val metBeatsState = remember(song.title) {
+        mutableIntStateOf(defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType).coerceIn(1, 7))
+    }
     var metCurrentBeat by remember { mutableIntStateOf(0) }
 
     MetronomeAudioEffect(isPlaying = metPlaying, bpmState = metBpmState, beatsState = metBeatsState) { beat ->
@@ -186,9 +189,10 @@ fun ChordSheetScreen(
     val measureRows = remember(editableSong.measures, editableSong.barsPerLine) {
         buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine)
     }
-    val defaultSlots = editableSong.beatsPerMeasure.coerceIn(2, 12)
+    val activeMeasureTs = ChartEditorOps.timeSigAt(editableSong, editorCursor.measureIndex)
     val activeMeasureNum = editableSong.measures.getOrNull(editorCursor.measureIndex)?.number ?: 1
-    val activeRhythmSlots = gridsByMeasure[activeMeasureNum] ?: defaultSlots
+    val activeRhythmSlots = gridsByMeasure[activeMeasureNum]
+        ?: defaultBeatsPerMeasure(activeMeasureTs.first, activeMeasureTs.second).coerceIn(2, 12)
 
     Column(
         modifier = Modifier.fillMaxSize().background(chartBg)
@@ -249,7 +253,7 @@ fun ChordSheetScreen(
                     ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
                 }
                 val minColsPerRow = maxOf(4, editableSong.barsPerLine)
-                val defBarCells = if (editableSong.barsPerLine >= 8) 2 else editableSong.beatsPerMeasure.coerceIn(1, 12)
+                val defBarCells = if (editableSong.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType)
 
                 LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(rowGapDp)) {
                     item {
@@ -318,13 +322,15 @@ fun ChordSheetScreen(
                                     val prevM = rowPairs.getOrNull(col - 1)?.second
                                     val nextM = rowPairs.getOrNull(col + 1)?.second
                                     val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
+                                    val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
+                                    val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
                                     val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
                                     val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
                                     MeasureCell(
                                         measure = measure, isFirstColumn = (col == 0), isLastColumn = (col == rowPairs.lastIndex),
                                         prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = (col == 0),
                                         nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
-                                        slotCount = gridsByMeasure[measure.number] ?: defaultSlots,
+                                        slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
                                         editBeatSlots = beatCount, selectedBeatSlot = selSlot,
                                         reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
                                         barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
@@ -380,7 +386,7 @@ fun ChordSheetScreen(
                 onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta) },
                 onCommitChord = { sym -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, sym)) },
                 onSetTensionDirectly = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
-                modifier = Modifier.fillMaxHeight(0.48f)
+                modifier = Modifier.fillMaxHeight(0.50f)
             )
         } else if (isEditMode) {
             EditorKeyboard(
@@ -422,9 +428,12 @@ fun ChordSheetScreen(
                 },
                 onRemoveMeasure = {
                     if (editableSong.measures.size > 1) {
+                        val barsPerLine = if (editableSong.barsPerLine >= 8) 8 else 4
                         val list = editableSong.measures.toMutableList()
                         list.removeAt(editorCursor.measureIndex)
-                        val renumbered = list.mapIndexed { i, m -> m.copy(number = i + 1, startsNewLine = if (i == 0) false else m.startsNewLine) }
+                        val renumbered = list.mapIndexed { i, m ->
+                            m.copy(number = i + 1, startsNewLine = i > 0 && i % barsPerLine == 0)
+                        }
                         applySongEdit(editableSong.copy(measures = renumbered))
                         editorCursor = EditorCursor(editorCursor.measureIndex.coerceIn(0, renumbered.lastIndex), 0)
                     }
@@ -544,15 +553,13 @@ private fun TransposeSharpFlatIcon(bravuraTypeface: Typeface, color: Color) {
 }
 
 private fun buildMeasureRowsIndexed(measures: List<ParsedMeasure>, barsPerLine: Int): List<List<Pair<Int, ParsedMeasure>>> {
-    val hasExplicit = measures.any { it.startsNewLine }
     val maxCols = if (barsPerLine >= 8) 8 else 4
     val rows = mutableListOf<List<Pair<Int, ParsedMeasure>>>()
     var current = mutableListOf<Pair<Int, ParsedMeasure>>()
     measures.forEachIndexed { idx, m ->
         if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
         current.add(idx to m)
-        if (!hasExplicit && current.size == maxCols) { rows.add(current); current = mutableListOf() }
-        else if (hasExplicit && current.size == 16) { rows.add(current); current = mutableListOf() }
+        if (current.size >= maxCols) { rows.add(current); current = mutableListOf() }
     }
     if (current.isNotEmpty()) rows.add(current)
     return rows
