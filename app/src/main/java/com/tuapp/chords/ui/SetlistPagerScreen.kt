@@ -1,465 +1,481 @@
-package com.tuapp.chords.data
+package com.tuapp.chords
 
-import android.content.Context
+import android.content.ContentValues
 import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.documentfile.provider.DocumentFile
-import com.tuapp.chords.parser.ChordHtmlParser
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import com.tuapp.chords.data.*
 import com.tuapp.chords.parser.MusicXmlParser
+import com.tuapp.chords.parser.MusicXmlWriter
 import com.tuapp.chords.parser.ParsedSong
+import com.tuapp.chords.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.UUID
-import java.util.zip.ZipInputStream
+import java.text.Collator
+import java.util.Locale
 
-@Serializable
-data class SetlistBundleManifest(
-    val setlistName: String,
-    val sortMode: String = "CUSTOM",
-    val items: List<SetlistBundleItem>
+sealed interface AppRoute {
+    data object Home : AppRoute
+    data object Settings : AppRoute
+    data class LibraryPager(val orderedSongs: List<SongEntity>, val initialIndex: Int) : AppRoute
+    data class SetlistDetail(val setlistId: Long) : AppRoute
+    data class SetlistPager(val setlistId: Long, val orderedSongs: List<SetlistSongDetail>, val initialIndex: Int) : AppRoute
+}
+
+sealed interface ExportRequest {
+    data class SongPdf(val song: SongEntity, val shift: Int = 0, val fifths: Int? = null) : ExportRequest
+    data class SongXml(val song: SongEntity, val shift: Int = 0, val fifths: Int? = null) : ExportRequest
+    data class SetlistPdf(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
+    data class SetlistIndexPdf(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
+    data class SetlistXmlZip(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
+    data class SetlistBundle(val setlist: SetlistEntity, val items: List<SetlistSongDetail>? = null) : ExportRequest
+}
+
+private val DarkStageColors = darkColorScheme(
+    primary = Color(0xFFE66000), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF662A00), onPrimaryContainer = Color(0xFFFFDCC2),
+    secondary = Color(0xFFFF8C24), background = Color(0xFF0A0A0D),
+    surface = Color(0xFF121217), surfaceVariant = Color(0xFF1E1E26),
+    onBackground = Color(0xFFF3F3F5), onSurface = Color(0xFFF3F3F5)
 )
 
-@Serializable
-data class SetlistBundleItem(
-    val fileName: String,
-    val orderIndex: Int,
-    val transposeSemitones: Int = 0,
-    val targetFifths: Int? = null,
-    val annotations: List<AnnotationDto> = emptyList()
+private val WarmPaperColors = lightColorScheme(
+    primary = Color(0xFFE66000), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCC2), onPrimaryContainer = Color(0xFF331400),
+    secondary = Color(0xFFB84D00), background = Color(0xFFF6F1E7),
+    surface = Color(0xFFF6F1E7), surfaceVariant = Color(0xFFE9E1D2),
+    onBackground = Color(0xFF23201B), onSurface = Color(0xFF23201B), onSurfaceVariant = Color(0xFF5C564D)
 )
 
-@Serializable
-data class AnnotationDto(
-    val measureNumber: Int,
-    val slotIndex: Int,
-    val symbolTypeName: String,
-    val hasDot: Boolean = false,
-    val hasTieToNext: Boolean = false
-)
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val database = AppDatabase.getInstance(applicationContext)
+        val importManager = ImportManager(applicationContext, database)
+        val settingsStore = SettingsStore(applicationContext)
 
-data class ImportResult(
-    val songsImported: Int = 0,
-    val setlistsImported: Int = 0,
-    val errors: List<String> = emptyList()
-)
+        setContent {
+            val settings by settingsStore.settings.collectAsState()
+            val colorScheme = if (settings.theme == ReadingTheme.DARK_STAGE) DarkStageColors else WarmPaperColors
 
-class ImportManager(
-    private val context: Context,
-    private val database: AppDatabase
-) {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    suspend fun importDocuments(uris: List<Uri>, createSetlistFromZip: Boolean = true): ImportResult =
-        withContext(Dispatchers.IO) {
-            var totalSongs = 0
-            var totalSetlists = 0
-            val errors = mutableListOf<String>()
-
-            for (uri in uris) {
-                val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
-                try {
-                    when {
-                        name.endsWith(".zip", ignoreCase = true) -> {
-                            val zipResult = importZipArchive(uri, name.substringBeforeLast("."), createSetlistFromZip)
-                            totalSongs += zipResult.songsImported
-                            totalSetlists += zipResult.setlistsImported
-                            errors.addAll(zipResult.errors)
-                        }
-                        isHtmlFile(name) -> {
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                ?: throw IllegalStateException("No se pudo abrir $name")
-                            val htmlResult = importHtmlBytes(bytes, name, createSetlistForPlaylist = true)
-                            totalSongs += htmlResult.songsImported
-                            totalSetlists += htmlResult.setlistsImported
-                            errors.addAll(htmlResult.errors)
-                        }
-                        isMusicXmlFile(name) -> {
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                ?: throw IllegalStateException("No se pudo abrir $name")
-                            saveSingleSong(bytes, name)
-                            totalSongs++
-                        }
-                    }
-                } catch (e: Exception) {
-                    errors.add("$name: ${e.localizedMessage ?: "Error desconocido"}")
-                }
-            }
-            ImportResult(totalSongs, totalSetlists, errors)
-        }
-
-    suspend fun importDocumentsIntoSetlist(uris: List<Uri>, setlistId: Long): ImportResult =
-        withContext(Dispatchers.IO) {
-            val importedIds = mutableListOf<Long>()
-            val errors = mutableListOf<String>()
-
-            for (uri in uris) {
-                val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
-                try {
-                    when {
-                        name.endsWith(".zip", ignoreCase = true) -> {
-                            val ids = importZipReturningIds(uri)
-                            importedIds.addAll(ids.first)
-                            errors.addAll(ids.second)
-                        }
-                        isHtmlFile(name) -> {
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                ?: throw IllegalStateException("No se pudo abrir $name")
-                            val bundle = ChordHtmlParser.parseHtmlBytes(bytes, name)
-                            bundle.songs.forEach { (parsed, plainXml) ->
-                                importedIds.add(saveParsedSong(parsed, plainXml))
-                            }
-                        }
-                        isMusicXmlFile(name) -> {
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                ?: throw IllegalStateException("No se pudo abrir $name")
-                            importedIds.add(saveSingleSong(bytes, name))
-                        }
-                    }
-                } catch (e: Exception) {
-                    errors.add("$name: ${e.localizedMessage ?: "Error desconocido"}")
-                }
-            }
-
-            if (importedIds.isNotEmpty()) {
-                var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
-                importedIds.forEach { songId ->
-                    database.setlistDao().insertSetlistItem(
-                        SetlistItemEntity(setlistId = setlistId, songId = songId, customOrderIndex = nextIdx++)
-                    )
-                }
-            }
-
-            ImportResult(songsImported = importedIds.size, setlistsImported = 0, errors = errors)
-        }
-
-    suspend fun importFolderCollection(
-        treeUri: Uri,
-        createSetlistWithFolderName: Boolean
-    ): ImportResult = withContext(Dispatchers.IO) {
-        val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
-            ?: return@withContext ImportResult(errors = listOf("Carpeta inaccesible"))
-
-        val musicFiles = mutableListOf<DocumentFile>()
-        collectMusicFilesRecursively(rootDoc, musicFiles)
-
-        var totalSongs = 0
-        var setlistsCreated = 0
-        val errors = mutableListOf<String>()
-        val importedSongIds = mutableListOf<Long>()
-
-        for (doc in musicFiles) {
-            val fileName = doc.name ?: continue
-            try {
-                val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() } ?: continue
-                if (isHtmlFile(fileName)) {
-                    val bundle = ChordHtmlParser.parseHtmlBytes(bytes, fileName)
-                    bundle.songs.forEach { (parsed, plainXml) ->
-                        importedSongIds.add(saveParsedSong(parsed, plainXml))
-                        totalSongs++
-                    }
-                } else {
-                    importedSongIds.add(saveSingleSong(bytes, fileName))
-                    totalSongs++
-                }
-            } catch (e: Exception) {
-                errors.add("$fileName: ${e.localizedMessage}")
-            }
-        }
-
-        if (createSetlistWithFolderName && importedSongIds.isNotEmpty()) {
-            val folderName = rootDoc.name ?: "Colección importada"
-            createSetlistWithSongs(folderName, importedSongIds)
-            setlistsCreated = 1
-        }
-
-        ImportResult(totalSongs, setlistsCreated, errors)
-    }
-
-    suspend fun importFolderIntoSetlist(treeUri: Uri, setlistId: Long): ImportResult =
-        withContext(Dispatchers.IO) {
-            val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
-                ?: return@withContext ImportResult(errors = listOf("Carpeta inaccesible"))
-
-            val musicFiles = mutableListOf<DocumentFile>()
-            collectMusicFilesRecursively(rootDoc, musicFiles)
-
-            val importedSongIds = mutableListOf<Long>()
-            val errors = mutableListOf<String>()
-
-            for (doc in musicFiles) {
-                val fileName = doc.name ?: continue
-                try {
-                    val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() } ?: continue
-                    if (isHtmlFile(fileName)) {
-                        val bundle = ChordHtmlParser.parseHtmlBytes(bytes, fileName)
-                        bundle.songs.forEach { (parsed, plainXml) ->
-                            importedSongIds.add(saveParsedSong(parsed, plainXml))
-                        }
-                    } else {
-                        importedSongIds.add(saveSingleSong(bytes, fileName))
-                    }
-                } catch (e: Exception) {
-                    errors.add("$fileName: ${e.localizedMessage}")
-                }
-            }
-
-            if (importedSongIds.isNotEmpty()) {
-                var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
-                importedSongIds.forEach { songId ->
-                    database.setlistDao().insertSetlistItem(
-                        SetlistItemEntity(setlistId = setlistId, songId = songId, customOrderIndex = nextIdx++)
-                    )
-                }
-            }
-
-            ImportResult(songsImported = importedSongIds.size, setlistsImported = 0, errors = errors)
-        }
-
-    private suspend fun importHtmlBytes(
-        bytes: ByteArray,
-        fileName: String,
-        createSetlistForPlaylist: Boolean
-    ): ImportResult {
-        val bundle = ChordHtmlParser.parseHtmlBytes(bytes, fileName)
-        if (bundle.songs.isEmpty()) {
-            return ImportResult(errors = listOf("$fileName: no se encontraron partituras compatibles"))
-        }
-        val ids = bundle.songs.map { (parsed, plainXml) -> saveParsedSong(parsed, plainXml) }
-        var setlists = 0
-        if (createSetlistForPlaylist && ids.size > 1) {
-            val setlistName = bundle.playlistName?.ifBlank { null } ?: fileName.substringBeforeLast(".")
-            createSetlistWithSongs(setlistName, ids)
-            setlists = 1
-        }
-        return ImportResult(songsImported = ids.size, setlistsImported = setlists)
-    }
-
-    private suspend fun importZipReturningIds(zipUri: Uri): Pair<List<Long>, List<String>> {
-        val tempDir = File(context.cacheDir, "zip_import_${UUID.randomUUID()}").apply { mkdirs() }
-        return try {
-            context.contentResolver.openInputStream(zipUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val outFile = File(tempDir, entry.name).canonicalFile
-                            if (outFile.path.startsWith(tempDir.canonicalPath)) {
-                                outFile.parentFile?.mkdirs()
-                                outFile.outputStream().use { zis.copyTo(it) }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            }
-            val files = tempDir.walkTopDown().filter {
-                it.isFile && (isMusicXmlFile(it.name) || isHtmlFile(it.name))
-            }.toList()
-            val importedIds = mutableListOf<Long>()
-            val errors = mutableListOf<String>()
-            for (file in files) {
-                try {
-                    if (isHtmlFile(file.name)) {
-                        val bundle = ChordHtmlParser.parseHtmlBytes(file.readBytes(), file.name)
-                        bundle.songs.forEach { (parsed, plainXml) ->
-                            importedIds.add(saveParsedSong(parsed, plainXml))
-                        }
-                    } else {
-                        importedIds.add(saveSingleSong(file.readBytes(), file.name))
-                    }
-                } catch (e: Exception) {
-                    errors.add("${file.name}: ${e.localizedMessage}")
-                }
-            }
-            importedIds to errors
-        } finally {
-            tempDir.deleteRecursively()
-        }
-    }
-
-    private suspend fun importZipArchive(
-        zipUri: Uri,
-        zipTitle: String,
-        createSetlistIfCollection: Boolean
-    ): ImportResult {
-        val tempDir = File(context.cacheDir, "zip_import_${UUID.randomUUID()}").apply { mkdirs() }
-        return try {
-            context.contentResolver.openInputStream(zipUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val outFile = File(tempDir, entry.name).canonicalFile
-                            if (outFile.path.startsWith(tempDir.canonicalPath)) {
-                                outFile.parentFile?.mkdirs()
-                                outFile.outputStream().use { zis.copyTo(it) }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            }
-
-            val manifestFile = File(tempDir, "setlist.json")
-            if (manifestFile.exists()) {
-                val manifest = json.decodeFromString<SetlistBundleManifest>(manifestFile.readText())
-                importManifestSetlist(tempDir, manifest)
-            } else {
-                val files = tempDir.walkTopDown().filter {
-                    it.isFile && (isMusicXmlFile(it.name) || isHtmlFile(it.name))
-                }.toList()
-                val importedIds = mutableListOf<Long>()
-                val errors = mutableListOf<String>()
-
-                for (file in files) {
-                    try {
-                        if (isHtmlFile(file.name)) {
-                            val bundle = ChordHtmlParser.parseHtmlBytes(file.readBytes(), file.name)
-                            bundle.songs.forEach { (parsed, plainXml) ->
-                                importedIds.add(saveParsedSong(parsed, plainXml))
-                            }
-                        } else {
-                            importedIds.add(saveSingleSong(file.readBytes(), file.name))
-                        }
-                    } catch (e: Exception) {
-                        errors.add("${file.name}: ${e.localizedMessage}")
-                    }
-                }
-
-                var setlists = 0
-                if (createSetlistIfCollection && importedIds.isNotEmpty()) {
-                    createSetlistWithSongs(zipTitle, importedIds)
-                    setlists = 1
-                }
-                ImportResult(importedIds.size, setlists, errors)
-            }
-        } finally {
-            tempDir.deleteRecursively()
-        }
-    }
-
-    private suspend fun importManifestSetlist(
-        baseDir: File,
-        manifest: SetlistBundleManifest
-    ): ImportResult {
-        val setlistId = database.setlistDao().insertSetlist(
-            SetlistEntity(
-                name = manifest.setlistName,
-                sortMode = runCatching { SetlistSortMode.valueOf(manifest.sortMode) }
-                    .getOrDefault(SetlistSortMode.CUSTOM)
-            )
-        )
-
-        var songsCount = 0
-        val errors = mutableListOf<String>()
-
-        manifest.items.sortedBy { it.orderIndex }.forEach { item ->
-            val songFile = File(baseDir, item.fileName)
-            if (songFile.exists()) {
-                try {
-                    val songId = saveSingleSong(songFile.readBytes(), songFile.name)
-                    database.setlistDao().insertSetlistItem(
-                        SetlistItemEntity(
-                            setlistId = setlistId,
-                            songId = songId,
-                            customOrderIndex = item.orderIndex,
-                            transposeSemitones = item.transposeSemitones,
-                            targetFifths = item.targetFifths
-                        )
-                    )
-                    item.annotations.forEach { ann ->
-                        val symType = runCatching { MusicSymbolType.valueOf(ann.symbolTypeName) }.getOrNull()
-                        if (symType != null) {
-                            database.annotationDao().insert(
-                                MeasureAnnotationEntity(
-                                    songId = songId,
-                                    measureNumber = ann.measureNumber,
-                                    slotIndex = ann.slotIndex,
-                                    symbolType = symType,
-                                    hasDot = ann.hasDot,
-                                    hasTieToNext = ann.hasTieToNext
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    val prefs = getSharedPreferences("rascore_prefs", MODE_PRIVATE)
+                    val hasAsset = runCatching { assets.list("")?.contains("example.musicxml") == true }.getOrDefault(false)
+                    if (hasAsset && !prefs.getBoolean("seeded_example_v1", false)) {
+                        val bytes = assets.open("example.musicxml").readBytes()
+                        val (parsed, plainXml) = MusicXmlParser.parseFromBytes(bytes, "example.musicxml")
+                        val songsDir = File(filesDir, "songs").apply { mkdirs() }
+                        val localFile = File(songsDir, "seed_example.musicxml").apply { writeText(plainXml) }
+                        val existing = database.songDao().observeAllSongs().first().find { it.title == "example" }
+                        if (existing == null) {
+                            database.songDao().insertSong(
+                                SongEntity(
+                                    title = "example",
+                                    composer = parsed.composer,
+                                    originalFifths = parsed.originalFifths,
+                                    isMinor = parsed.isMinor,
+                                    localXmlPath = localFile.absolutePath
                                 )
                             )
+                        } else {
+                            File(existing.localXmlPath).writeText(plainXml)
+                        }
+                        prefs.edit().putBoolean("seeded_example_v1", true).apply()
+                    }
+                }
+            }
+
+            MaterialTheme(colorScheme = colorScheme) {
+                var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
+                var isBusy by remember { mutableStateOf(false) }
+                var activeBackupJob by remember { mutableStateOf<Job?>(null) }
+                var pendingFolderUri by remember { mutableStateOf<Uri?>(null) }
+                var pendingExport by remember { mutableStateOf<ExportRequest?>(null) }
+                var pendingImportSetlistId by remember { mutableStateOf<Long?>(null) }
+                var pendingImportFolderSetlistId by remember { mutableStateOf<Long?>(null) }
+                val scope = rememberCoroutineScope()
+
+                val openFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                    val targetSetlistId = pendingImportSetlistId
+                    pendingImportSetlistId = null
+                    if (uris.isNotEmpty()) {
+                        isBusy = true
+                        scope.launch {
+                            val res = if (targetSetlistId != null) {
+                                importManager.importDocumentsIntoSetlist(uris, targetSetlistId)
+                            } else {
+                                importManager.importDocuments(uris)
+                            }
+                            isBusy = false
+                            val msg = when {
+                                targetSetlistId != null -> "Importadas ${res.songsImported} canciones al setlist"
+                                res.setlistsImported > 0 -> "Importadas ${res.songsImported} canciones y ${res.setlistsImported} setlist(s)"
+                                else -> "Importadas ${res.songsImported} canciones"
+                            }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                         }
                     }
-                    songsCount++
-                } catch (e: Exception) {
-                    errors.add("${item.fileName}: ${e.localizedMessage}")
                 }
-            } else {
-                errors.add("Falta ${item.fileName}")
+
+                val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    val targetSetlistId = pendingImportFolderSetlistId
+                    pendingImportFolderSetlistId = null
+                    if (uri != null) {
+                        if (targetSetlistId != null) {
+                            isBusy = true
+                            scope.launch {
+                                val res = importManager.importFolderIntoSetlist(uri, targetSetlistId)
+                                isBusy = false
+                                Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones al setlist", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            pendingFolderUri = uri
+                        }
+                    }
+                }
+
+                val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
+                    val req = pendingExport; pendingExport = null
+                    if (outUri != null && req != null) {
+                        isBusy = true
+                        scope.launch {
+                            val res = when (req) {
+                                is ExportRequest.SetlistIndexPdf -> {
+                                    val items = req.items ?: resolveOrderedSetlistItems(database, req.setlist)
+                                    PdfExporter.exportSetlistIndexPdf(this@MainActivity, req.setlist.name, items, settings.instrument, outUri)
+                                }
+                                is ExportRequest.SongPdf -> PdfExporter.exportToPdf(this@MainActivity, database, listOf(PdfSongInput(req.song, req.shift, req.fifths)), settings.instrument, outUri)
+                                is ExportRequest.SetlistPdf -> {
+                                    val entries = (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map {
+                                        PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths)
+                                    }
+                                    PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
+                                }
+                                else -> Result.success(Unit)
+                            }
+                            isBusy = false
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "PDF exportado" else "Error PDF: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+
+                val exportXmlLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { outUri ->
+                    val req = pendingExport; pendingExport = null
+                    if (outUri != null && req is ExportRequest.SongXml) {
+                        isBusy = true
+                        scope.launch {
+                            val res = MusicXmlExporter.exportSongAsMusicXml(this@MainActivity, req.song, req.shift, req.fifths, settings.instrument, outUri)
+                            isBusy = false
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "MusicXML exportado" else "Error XML: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+
+                val exportZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
+                    val req = pendingExport; pendingExport = null
+                    if (outUri != null && req != null) {
+                        isBusy = true
+                        scope.launch {
+                            val res = when (req) {
+                                is ExportRequest.SetlistXmlZip -> MusicXmlExporter.exportSetlistSongsAsMusicXmlZip(
+                                    this@MainActivity, req.items ?: resolveOrderedSetlistItems(database, req.setlist), settings.instrument, outUri
+                                )
+                                is ExportRequest.SetlistBundle -> SetlistExporter.exportSetlistToZip(
+                                    this@MainActivity, database, req.setlist, req.items ?: resolveOrderedSetlistItems(database, req.setlist), outUri
+                                )
+                                else -> Result.success(Unit)
+                            }
+                            isBusy = false
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "ZIP exportado" else "Error ZIP: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+
+                val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
+                    if (outUri != null) {
+                        isBusy = true
+                        val job = scope.launch {
+                            val res = BackupManager.exportFullBackup(this@MainActivity, database, outUri)
+                            isBusy = false
+                            activeBackupJob = null
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "Copia de seguridad guardada" else "Error: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        activeBackupJob = job
+                    }
+                }
+
+                val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { inUri ->
+                    if (inUri != null) {
+                        isBusy = true
+                        val job = scope.launch {
+                            val res = BackupManager.restoreFullBackup(this@MainActivity, database, inUri)
+                            isBusy = false
+                            activeBackupJob = null
+                            val msg = res.fold(
+                                onSuccess = { r -> "Restauradas ${r.songsRestored} canciones y ${r.setlistsRestored} setlists" },
+                                onFailure = { e -> "Error al restaurar: ${e.localizedMessage}" }
+                            )
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                        activeBackupJob = job
+                    }
+                }
+
+                fun safeFile(name: String) = name.replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]"), "_").take(45)
+
+                fun saveBackupToDownloads(rawName: String) {
+                    val clean = if (rawName.endsWith(".zip", ignoreCase = true)) rawName else "$rawName.zip"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        isBusy = true
+                        val job = scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.Downloads.DISPLAY_NAME, clean)
+                                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RaScore")
+                                }
+                                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: return@withContext Result.failure(IllegalStateException("No se pudo crear el archivo en Descargas"))
+                                val backupRes = BackupManager.exportFullBackup(this@MainActivity, database, uri)
+                                if (backupRes.isFailure) runCatching { contentResolver.delete(uri, null, null) }
+                                backupRes
+                            }
+                            isBusy = false
+                            activeBackupJob = null
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (res.isSuccess) "Copia guardada en Descargas/RaScore/$clean" else "Error: ${res.exceptionOrNull()?.localizedMessage}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        activeBackupJob = job
+                    } else {
+                        createBackupLauncher.launch(clean)
+                    }
+                }
+
+                BackHandler(enabled = currentRoute != AppRoute.Home) {
+                    currentRoute = when (val route = currentRoute) {
+                        is AppRoute.SetlistPager -> AppRoute.SetlistDetail(route.setlistId)
+                        is AppRoute.SetlistDetail, is AppRoute.LibraryPager, is AppRoute.Settings -> AppRoute.Home
+                        AppRoute.Home -> AppRoute.Home
+                    }
+                }
+
+                when (val route = currentRoute) {
+                    AppRoute.Home -> HomeScreen(
+                        database = database, settings = settings, isImporting = isBusy,
+                        onOpenSongAtIndex = { list, idx -> currentRoute = AppRoute.LibraryPager(list, idx) },
+                        onOpenSetlist = { currentRoute = AppRoute.SetlistDetail(it.id) },
+                        onOpenSettings = { currentRoute = AppRoute.Settings },
+                        onSongsSortChange = { settingsStore.setSongsSortMode(it) },
+                        onSetlistsSortChange = { settingsStore.setSetlistsSortMode(it) },
+                        onImportFilesClick = { pendingImportSetlistId = null; openFilesLauncher.launch(arrayOf("*/*")) },
+                        onImportFolderClick = { pendingImportFolderSetlistId = null; openFolderLauncher.launch(null) },
+                        onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                        onExportSongXml = { s -> pendingExport = ExportRequest.SongXml(s); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") },
+                        onExportSetlistPdf = { sl -> pendingExport = ExportRequest.SetlistPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                        onExportSetlistIndexPdf = { sl -> pendingExport = ExportRequest.SetlistIndexPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
+                        onExportSetlistXmlZip = { sl -> pendingExport = ExportRequest.SetlistXmlZip(sl); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
+                        onExportSetlistBundle = { sl -> pendingExport = ExportRequest.SetlistBundle(sl); exportZipLauncher.launch("${safeFile(sl.name)}.zip") }
+                    )
+
+                    AppRoute.Settings -> SettingsScreen(
+                        settings = settings,
+                        isBackingUp = isBusy,
+                        onBack = { currentRoute = AppRoute.Home },
+                        onSelectTheme = { settingsStore.setTheme(it) },
+                        onSelectInstrument = { settingsStore.setInstrument(it) },
+                        onCreateBackupClick = { fileName ->
+                            val clean = if (fileName.endsWith(".zip", ignoreCase = true)) fileName else "$fileName.zip"
+                            createBackupLauncher.launch(clean)
+                        },
+                        onSaveBackupToDownloads = { fileName -> saveBackupToDownloads(fileName) },
+                        onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
+                        onCancelBackupClick = {
+                            activeBackupJob?.cancel()
+                            activeBackupJob = null
+                            isBusy = false
+                            Toast.makeText(this@MainActivity, "Operación cancelada", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+
+                    is AppRoute.LibraryPager -> LibraryPagerViewer(
+                        songs = route.orderedSongs, initialIndex = route.initialIndex,
+                        database = database, settings = settings, onBack = { currentRoute = AppRoute.Home },
+                        onExportPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                        onExportXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
+                    )
+
+                    is AppRoute.SetlistDetail -> SetlistDetailScreen(
+                        setlistId = route.setlistId,
+                        database = database,
+                        isBusy = isBusy,
+                        onBack = { currentRoute = AppRoute.Home },
+                        onOpenSongAtIndex = { ordered, index -> currentRoute = AppRoute.SetlistPager(route.setlistId, ordered, index) },
+                        onImportFilesToSetlist = { targetId ->
+                            pendingImportSetlistId = targetId
+                            openFilesLauncher.launch(arrayOf("*/*"))
+                        },
+                        onImportFolderToSetlist = { targetId ->
+                            pendingImportFolderSetlistId = targetId
+                            openFolderLauncher.launch(null)
+                        },
+                        onExportSetlistBundle = { sl, items -> pendingExport = ExportRequest.SetlistBundle(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}.zip") },
+                        onExportSetlistPdf = { sl, items -> pendingExport = ExportRequest.SetlistPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                        onExportSetlistIndexPdf = { sl, items -> pendingExport = ExportRequest.SetlistIndexPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
+                        onExportSetlistXmlZip = { sl, items -> pendingExport = ExportRequest.SetlistXmlZip(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
+                        onExportSongPdf = { d -> pendingExport = ExportRequest.SongPdf(d.song, d.item.transposeSemitones, d.item.targetFifths); exportPdfLauncher.launch("${safeFile(d.song.title)}.pdf") },
+                        onExportSongXml = { d -> pendingExport = ExportRequest.SongXml(d.song, d.item.transposeSemitones, d.item.targetFifths); exportXmlLauncher.launch("${safeFile(d.song.title)}.musicxml") }
+                    )
+
+                    is AppRoute.SetlistPager -> SetlistPagerScreen(
+                        songsInSetlist = route.orderedSongs, initialSongIndex = route.initialIndex,
+                        database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) },
+                        onExportSongPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                        onExportSongXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
+                    )
+                }
+
+                pendingFolderUri?.let { treeUri ->
+                    AlertDialog(
+                        onDismissRequest = { pendingFolderUri = null }, title = { Text("Importar carpeta") },
+                        text = { Text("¿Quieres crear también un Setlist automático con las canciones de esta carpeta?") },
+                        confirmButton = {
+                            Button(onClick = {
+                                pendingFolderUri = null; isBusy = true
+                                scope.launch {
+                                    val res = importManager.importFolderCollection(treeUri, true); isBusy = false
+                                    Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones y creado el Setlist", Toast.LENGTH_LONG).show()
+                                }
+                            }) { Text("Sí, crear Setlist") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                pendingFolderUri = null; isBusy = true
+                                scope.launch {
+                                    val res = importManager.importFolderCollection(treeUri, false); isBusy = false
+                                    Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones a Biblioteca", Toast.LENGTH_LONG).show()
+                                }
+                            }) { Text("Solo Biblioteca") }
+                        }
+                    )
+                }
             }
         }
-
-        return ImportResult(songsImported = songsCount, setlistsImported = 1, errors = errors)
     }
+}
 
-    private suspend fun saveSingleSong(rawBytes: ByteArray, fileName: String): Long {
-        val (parsed, plainXml) = MusicXmlParser.parseFromBytes(rawBytes, fileName)
-        return saveParsedSong(parsed, plainXml)
+private suspend fun resolveOrderedSetlistItems(database: AppDatabase, setlist: SetlistEntity): List<SetlistSongDetail> {
+    val raw = database.setlistDao().observeSetlistItems(setlist.id).first()
+    val collator = Collator.getInstance(Locale("es", "ES"))
+    return when (setlist.sortMode) {
+        SetlistSortMode.ALPHABETICAL -> raw.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
+        SetlistSortMode.ALPHABETICAL_DESC -> raw.sortedWith { a, b -> collator.compare(b.song.title, a.song.title) }
+        SetlistSortMode.CUSTOM -> raw.sortedBy { it.item.customOrderIndex }
     }
+}
 
-    private suspend fun saveParsedSong(parsed: ParsedSong, plainXml: String): Long {
-        val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
-        val localFile = File(songsDir, "${UUID.randomUUID()}.musicxml")
-        localFile.writeText(plainXml)
-        val nextIdx = database.songDao().getNextSongOrderIndex()
+@Composable
+private fun LibraryPagerViewer(
+    songs: List<SongEntity>, initialIndex: Int, database: AppDatabase, settings: AppSettings,
+    onBack: () -> Unit, onExportPdf: (SongEntity, Int, Int) -> Unit, onExportXml: (SongEntity, Int, Int) -> Unit
+) {
+    val pagerState = rememberPagerState(initialPage = initialIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0)), pageCount = { songs.size })
+    val scope = rememberCoroutineScope()
 
-        return database.songDao().insertSong(
-            SongEntity(
-                title = parsed.title,
-                composer = parsed.composer,
-                originalFifths = parsed.originalFifths,
-                isMinor = parsed.isMinor,
-                localXmlPath = localFile.absolutePath,
-                customOrderIndex = nextIdx
-            )
-        )
-    }
-
-    private suspend fun createSetlistWithSongs(name: String, songIds: List<Long>) {
-        val nextIdx = database.setlistDao().getNextSetlistOrderIndex()
-        val setlistId = database.setlistDao().insertSetlist(SetlistEntity(name = name, customOrderIndex = nextIdx))
-        songIds.forEachIndexed { index, songId ->
-            database.setlistDao().insertSetlistItem(
-                SetlistItemEntity(
-                    setlistId = setlistId,
-                    songId = songId,
-                    customOrderIndex = index
-                )
-            )
-        }
-    }
-
-    private fun collectMusicFilesRecursively(dir: DocumentFile, out: MutableList<DocumentFile>) {
-        dir.listFiles().forEach { file ->
-            if (file.isDirectory) {
-                collectMusicFilesRecursively(file, out)
-            } else if (file.isFile && (isMusicXmlFile(file.name ?: "") || isHtmlFile(file.name ?: ""))) {
-                out.add(file)
+    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+        val songEntity = songs[page]
+        val parsedSong by produceState<ParsedSong?>(initialValue = null, key1 = songEntity.id) {
+            value = withContext(Dispatchers.IO) {
+                val file = File(songEntity.localXmlPath)
+                if (file.exists()) MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first else null
             }
         }
-    }
+        val annotations by database.annotationDao().observeAnnotationsForSong(songEntity.id).collectAsState(initial = emptyList())
+        val measureGrids by database.measureGridDao().observeGridsForSong(songEntity.id).collectAsState(initial = emptyList())
 
-    private fun isMusicXmlFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".xml") || lower.endsWith(".musicxml") || lower.endsWith(".mxl")
-    }
-
-    private fun isHtmlFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".html") || lower.endsWith(".htm")
-    }
-
-    private fun getDisplayName(uri: Uri): String? {
-        return context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (cursor.moveToFirst() && index != -1) cursor.getString(index) else null
+        val current = parsedSong
+        if (current == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            ChordSheetScreen(
+                song = current, annotations = annotations, measureGrids = measureGrids, settings = settings,
+                initialTransposeSemitones = 0, initialTargetFifths = songEntity.originalFifths,
+                setlistPositionLabel = null, onBack = onBack, onSaveTranspose = { _, _ -> },
+                onSaveAnnotation = { mNum, slotIdx, sym, hasDot, hasTie ->
+                    scope.launch(Dispatchers.IO) { database.annotationDao().upsertAnnotation(songEntity.id, mNum, slotIdx, sym, hasDot, hasTie) }
+                },
+                onDeleteAnnotation = { mNum, slotIdx ->
+                    scope.launch(Dispatchers.IO) { database.annotationDao().deleteSlot(songEntity.id, mNum, slotIdx) }
+                },
+                onSaveMeasureAnnotations = { mNum, slotCount, items ->
+                    scope.launch(Dispatchers.IO) {
+                        database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, slotCount))
+                        database.annotationDao().replaceMeasureAnnotations(songEntity.id, mNum, items)
+                    }
+                },
+                onChangeMeasureSlots = { mNum, count ->
+                    scope.launch(Dispatchers.IO) {
+                        database.measureGridDao().setMeasureGrid(MeasureGridEntity(songEntity.id, mNum, count))
+                        database.annotationDao().trimSlotsAbove(songEntity.id, mNum, count)
+                    }
+                },
+                onSaveFullSong = { updatedSong ->
+                    scope.launch(Dispatchers.IO) {
+                        MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
+                        database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
+                    }
+                },
+                onSaveFullSongWithExtras = { updatedSong, updatedAnns, updatedGrids ->
+                    scope.launch(Dispatchers.IO) {
+                        MusicXmlWriter.writeSongToFile(updatedSong, songEntity.localXmlPath)
+                        database.songDao().updateSong(songEntity.copy(title = updatedSong.title, composer = updatedSong.composer, originalFifths = updatedSong.originalFifths, isMinor = updatedSong.isMinor))
+                        database.annotationDao().replaceAllForSong(songEntity.id, updatedAnns)
+                        database.measureGridDao().replaceAllForSong(songEntity.id, updatedGrids)
+                    }
+                },
+                onExportPdf = { shift, fifths -> onExportPdf(songEntity, shift, fifths) },
+                onExportXml = { shift, fifths -> onExportXml(songEntity, shift, fifths) }
+            )
         }
     }
 }
