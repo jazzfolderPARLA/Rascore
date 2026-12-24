@@ -127,11 +127,7 @@ class ImportManager(
                 var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
                 importedIds.forEach { songId ->
                     database.setlistDao().insertSetlistItem(
-                        SetlistItemEntity(
-                            setlistId = setlistId,
-                            songId = songId,
-                            customOrderIndex = nextIdx++
-                        )
+                        SetlistItemEntity(setlistId = setlistId, songId = songId, customOrderIndex = nextIdx++)
                     )
                 }
             }
@@ -181,6 +177,46 @@ class ImportManager(
 
         ImportResult(totalSongs, setlistsCreated, errors)
     }
+
+    suspend fun importFolderIntoSetlist(treeUri: Uri, setlistId: Long): ImportResult =
+        withContext(Dispatchers.IO) {
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                ?: return@withContext ImportResult(errors = listOf("Carpeta inaccesible"))
+
+            val musicFiles = mutableListOf<DocumentFile>()
+            collectMusicFilesRecursively(rootDoc, musicFiles)
+
+            val importedSongIds = mutableListOf<Long>()
+            val errors = mutableListOf<String>()
+
+            for (doc in musicFiles) {
+                val fileName = doc.name ?: continue
+                try {
+                    val bytes = context.contentResolver.openInputStream(doc.uri)?.use { it.readBytes() } ?: continue
+                    if (isHtmlFile(fileName)) {
+                        val bundle = ChordHtmlParser.parseHtmlBytes(bytes, fileName)
+                        bundle.songs.forEach { (parsed, plainXml) ->
+                            importedSongIds.add(saveParsedSong(parsed, plainXml))
+                        }
+                    } else {
+                        importedSongIds.add(saveSingleSong(bytes, fileName))
+                    }
+                } catch (e: Exception) {
+                    errors.add("$fileName: ${e.localizedMessage}")
+                }
+            }
+
+            if (importedSongIds.isNotEmpty()) {
+                var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
+                importedSongIds.forEach { songId ->
+                    database.setlistDao().insertSetlistItem(
+                        SetlistItemEntity(setlistId = setlistId, songId = songId, customOrderIndex = nextIdx++)
+                    )
+                }
+            }
+
+            ImportResult(songsImported = importedSongIds.size, setlistsImported = 0, errors = errors)
+        }
 
     private suspend fun importHtmlBytes(
         bytes: ByteArray,
