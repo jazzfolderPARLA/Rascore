@@ -117,7 +117,8 @@ object PdfExporter {
         val annByMeasure = annotations.groupBy { it.measureNumber }
         val usableW = PAGE_W - 2f * MARGIN_X - GUTTER_W
         val minCols = maxOf(4, song.barsPerLine)
-        val defBarCells = if (song.barsPerLine >= 8) 2 else song.beatsPerMeasure.coerceIn(1, 12)
+        val defBarCells = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
+        var runningTs = song.beatsPerMeasure to song.beatType
 
         rows.forEachIndexed { rIdx, row ->
             val hasCustom = row.any { it.customCellCount != null }
@@ -146,13 +147,15 @@ object PdfExporter {
             var curX = MARGIN_X + GUTTER_W
             for (col in 0 until row.size) {
                 val m = row[col]; val prevM = row.getOrNull(col - 1); val nextM = row.getOrNull(col + 1)
+                m.timeSignatureChange?.let { runningTs = it }
+                val mDefaultSlots = defaultBeatsPerMeasure(runningTs.first, runningTs.second).coerceIn(2, 12)
                 val units = if (hasCustom) (m.customCellCount ?: defBarCells) else 1
                 val cellW = usableW * (units.toFloat() / totalUnits.toFloat())
                 val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
                 drawMeasure(
                     canvas, m, curX, y, cellW, topBand, barH, bottomReserve,
                     col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar,
-                    shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: song.beatsPerMeasure.coerceIn(2, 12),
+                    shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: mDefaultSlots,
                     chordTf, bravuraTf
                 )
                 curX += cellW
@@ -308,14 +311,13 @@ object PdfExporter {
     }
 
     private fun buildRows(measures: List<ParsedMeasure>, barsPerLine: Int): List<List<ParsedMeasure>> {
-        val hasExplicit = measures.any { it.startsNewLine }
         val maxCols = if (barsPerLine >= 8) 8 else 4
-        val rows = mutableListOf<List<ParsedMeasure>>(); var current = mutableListOf<ParsedMeasure>()
+        val rows = mutableListOf<List<ParsedMeasure>>()
+        var current = mutableListOf<ParsedMeasure>()
         for (m in measures) {
             if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
             current.add(m)
-            if (!hasExplicit && current.size == maxCols) { rows.add(current); current = mutableListOf() }
-            else if (hasExplicit && current.size == 16) { rows.add(current); current = mutableListOf() }
+            if (current.size >= maxCols) { rows.add(current); current = mutableListOf() }
         }
         if (current.isNotEmpty()) rows.add(current)
         return rows
