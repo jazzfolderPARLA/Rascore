@@ -90,6 +90,55 @@ class ImportManager(
             ImportResult(totalSongs, totalSetlists, errors)
         }
 
+    suspend fun importDocumentsIntoSetlist(uris: List<Uri>, setlistId: Long): ImportResult =
+        withContext(Dispatchers.IO) {
+            val importedIds = mutableListOf<Long>()
+            val errors = mutableListOf<String>()
+
+            for (uri in uris) {
+                val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
+                try {
+                    when {
+                        name.endsWith(".zip", ignoreCase = true) -> {
+                            val ids = importZipReturningIds(uri)
+                            importedIds.addAll(ids.first)
+                            errors.addAll(ids.second)
+                        }
+                        isHtmlFile(name) -> {
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: throw IllegalStateException("No se pudo abrir $name")
+                            val bundle = ChordHtmlParser.parseHtmlBytes(bytes, name)
+                            bundle.songs.forEach { (parsed, plainXml) ->
+                                importedIds.add(saveParsedSong(parsed, plainXml))
+                            }
+                        }
+                        isMusicXmlFile(name) -> {
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: throw IllegalStateException("No se pudo abrir $name")
+                            importedIds.add(saveSingleSong(bytes, name))
+                        }
+                    }
+                } catch (e: Exception) {
+                    errors.add("$name: ${e.localizedMessage ?: "Error desconocido"}")
+                }
+            }
+
+            if (importedIds.isNotEmpty()) {
+                var nextIdx = database.setlistDao().getNextOrderIndex(setlistId)
+                importedIds.forEach { songId ->
+                    database.setlistDao().insertSetlistItem(
+                        SetlistItemEntity(
+                            setlistId = setlistId,
+                            songId = songId,
+                            customOrderIndex = nextIdx++
+                        )
+                    )
+                }
+            }
+
+            ImportResult(songsImported = importedIds.size, setlistsImported = 0, errors = errors)
+        }
+
     suspend fun importFolderCollection(
         treeUri: Uri,
         createSetlistWithFolderName: Boolean
@@ -150,6 +199,50 @@ class ImportManager(
             setlists = 1
         }
         return ImportResult(songsImported = ids.size, setlistsImported = setlists)
+    }
+
+    private suspend fun importZipReturningIds(zipUri: Uri): Pair<List<Long>, List<String>> {
+        val tempDir = File(context.cacheDir, "zip_import_${UUID.randomUUID()}").apply { mkdirs() }
+        return try {
+            context.contentResolver.openInputStream(zipUri)?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val outFile = File(tempDir, entry.name).canonicalFile
+                            if (outFile.path.startsWith(tempDir.canonicalPath)) {
+                                outFile.parentFile?.mkdirs()
+                                outFile.outputStream().use { zis.copyTo(it) }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+            val files = tempDir.walkTopDown().filter {
+                it.isFile && (isMusicXmlFile(it.name) || isHtmlFile(it.name))
+            }.toList()
+            val importedIds = mutableListOf<Long>()
+            val errors = mutableListOf<String>()
+            for (file in files) {
+                try {
+                    if (isHtmlFile(file.name)) {
+                        val bundle = ChordHtmlParser.parseHtmlBytes(file.readBytes(), file.name)
+                        bundle.songs.forEach { (parsed, plainXml) ->
+                            importedIds.add(saveParsedSong(parsed, plainXml))
+                        }
+                    } else {
+                        importedIds.add(saveSingleSong(file.readBytes(), file.name))
+                    }
+                } catch (e: Exception) {
+                    errors.add("${file.name}: ${e.localizedMessage}")
+                }
+            }
+            importedIds to errors
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     private suspend fun importZipArchive(
