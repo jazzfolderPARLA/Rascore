@@ -167,7 +167,7 @@ object MusicXmlParser {
                         onAttributes(div, fifths, minor, b, bt)
                         if (b != null && bt != null) lastTime = b to bt
                     },
-                    onMeta = onMeta, currentDivisions = currentDivisions, lastKnownTime = lastTime
+                    onMeta = onMeta, currentDivisions = currentDivisions, lastKnownTime = { lastTime }
                 )
                 if (isFirst) { if (lastTime == null) lastTime = 4 to 4; onFirstMeasureFinished() }
                 rawList.add(parsed)
@@ -259,7 +259,7 @@ object MusicXmlParser {
         parser: XmlPullParser, measureNumber: Int, customCells: Int?, isFirstMeasure: Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onMeta: (String?, Int?, String?, Boolean?) -> Unit,
-        currentDivisions: () -> Int, lastKnownTime: Pair<Int, Int>?
+        currentDivisions: () -> Int, lastKnownTime: () -> Pair<Int, Int>?
     ): RawMeasureData {
         var currentTicks = 0
         val chords = mutableListOf<TimedChord>()
@@ -269,6 +269,7 @@ object MusicXmlParser {
         var repeatStartCount = 0; var repeatStop = false; var startsNewLine = false
         var repeatStart = false; var repeatEnd = false; var doubleBarStart = false; var doubleBarEnd = false; var finalBarEnd = false
         var endingStart: String? = null; var endingStop = false; var timeChange: Pair<Int, Int>? = null
+        val prevTime = lastKnownTime()
 
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "measure")) {
             if (parser.eventType == XmlPullParser.START_TAG) {
@@ -282,7 +283,7 @@ object MusicXmlParser {
                         if (attr.repeatStop) repeatStop = true
                         if (attr.beats != null && attr.beatType != null) {
                             val newTime = attr.beats to attr.beatType
-                            if (isFirstMeasure || newTime != lastKnownTime) timeChange = newTime
+                            if (isFirstMeasure || newTime != prevTime) timeChange = newTime
                         }
                     }
                     "direction" -> {
@@ -321,7 +322,14 @@ object MusicXmlParser {
                         val (chord, offsetTicks) = MusicXmlTagReaders.readHarmony(parser)
                         if (chord != null) {
                             val div = currentDivisions().coerceAtLeast(1)
-                            val beatPos = ((currentTicks + offsetTicks).toFloat() / div) + 1f
+                            val (tsBeats, tsType) = lastKnownTime() ?: (4 to 4)
+                            val slotCount = defaultBeatsPerMeasure(tsBeats, tsType).coerceAtLeast(1)
+                            val slotTicks = if (tsType == 8 && tsBeats % 3 == 0 && tsBeats >= 6) {
+                                ((tsBeats * div * 4f) / tsType.toFloat()) / slotCount.toFloat()
+                            } else {
+                                div.toFloat()
+                            }
+                            val beatPos = ((currentTicks + offsetTicks).toFloat() / slotTicks.coerceAtLeast(1f)) + 1f
                             chords.add(TimedChord(beatPos.coerceAtLeast(1f), chord))
                         }
                     }
