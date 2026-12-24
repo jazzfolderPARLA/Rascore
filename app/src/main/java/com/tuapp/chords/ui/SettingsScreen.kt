@@ -27,7 +27,9 @@ import java.util.Locale
 fun SettingsScreen(
     settings: AppSettings, isBackingUp: Boolean, onBack: () -> Unit,
     onSelectTheme: (ReadingTheme) -> Unit, onSelectInstrument: (InstrumentTransposition) -> Unit = {},
-    onCreateBackupClick: (fileName: String) -> Unit, onRestoreBackupClick: () -> Unit,
+    onCreateBackupClick: (fileName: String) -> Unit,
+    onSaveBackupToDownloads: (fileName: String) -> Unit = {},
+    onRestoreBackupClick: () -> Unit,
     onCancelBackupClick: () -> Unit = {}
 ) {
     var expandInstrument by remember { mutableStateOf(false) }
@@ -131,21 +133,41 @@ fun SettingsScreen(
         var fileName by remember { mutableStateOf("RaScore_Backup_$stamp.zip") }
         AlertDialog(
             onDismissRequest = { showBackupDialog = false },
-            title = { Text("Crear copia de seguridad") },
+            title = { Text("Guardar copia de seguridad") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Se guardarán tus canciones, setlists, transposiciones y anotaciones. En el siguiente paso elegirás la carpeta de destino.", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Elige el nombre y dónde guardar la copia (.zip):", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(fileName, { fileName = it }, label = { Text("Nombre del archivo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            val finalName = fileName.trim().ifBlank { "RaScore_Backup_$stamp.zip" }
+                            showBackupDialog = false
+                            onSaveBackupToDownloads(finalName)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Guardar en Descargas/RaScore")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val finalName = fileName.trim().ifBlank { "RaScore_Backup_$stamp.zip" }
+                            showBackupDialog = false
+                            onCreateBackupClick(finalName)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Elegir otra carpeta...")
+                    }
                 }
             },
-            confirmButton = {
-                Button({
-                    val finalName = fileName.trim().ifBlank { "RaScore_Backup_$stamp.zip" }
-                    showBackupDialog = false
-                    onCreateBackupClick(finalName)
-                }) { Text("Elegir destino") }
-            },
-            dismissButton = { TextButton({ showBackupDialog = false }) { Text("Cancelar") } }
+            confirmButton = {},
+            dismissButton = {
+                TextButton({ showBackupDialog = false }) { Text("Cancelar") }
+            }
         )
     }
 }
