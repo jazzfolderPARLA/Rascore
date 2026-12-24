@@ -85,9 +85,10 @@ object MusicXmlWriter {
                 sb.appendLine("""      </barline>""")
             }
 
-            val beatTicks = (div * 4) / curBeatType
-            val measureBeats = m.customCellCount ?: curBeats
-            val totalTicks = (measureBeats * beatTicks).coerceAtLeast(div)
+            val totalMeasureTicks = ((curBeats * div * 4) / curBeatType).coerceAtLeast(div)
+            val slotCount = (m.customCellCount ?: defaultBeatsPerMeasure(curBeats, curBeatType)).coerceAtLeast(1)
+            val slotTicks = (totalMeasureTicks / slotCount).coerceAtLeast(1)
+            val totalTicks = (slotCount * slotTicks).coerceAtLeast(div)
             val sortedChords = m.chords.sortedBy { it.beatPosition }
             if (sortedChords.isEmpty()) {
                 sb.appendLine("""      <note><rest/><duration>$totalTicks</duration></note>""")
@@ -95,14 +96,14 @@ object MusicXmlWriter {
                 var cursorTick = 0
                 for (ci in sortedChords.indices) {
                     val tc = sortedChords[ci]
-                    val startTick = (((tc.beatPosition - 1f) * beatTicks).roundToInt()).coerceIn(cursorTick, totalTicks - 1)
+                    val startTick = (((tc.beatPosition - 1f) * slotTicks).roundToInt()).coerceIn(cursorTick, totalTicks - 1)
                     if (startTick > cursorTick) {
                         sb.appendLine("""      <note><rest/><duration>${startTick - cursorTick}</duration></note>""")
                         cursorTick = startTick
                     }
                     appendHarmony(sb, tc.chord)
                     val nextTick = sortedChords.getOrNull(ci + 1)?.let {
-                        (((it.beatPosition - 1f) * beatTicks).roundToInt()).coerceIn(cursorTick + 1, totalTicks)
+                        (((it.beatPosition - 1f) * slotTicks).roundToInt()).coerceIn(cursorTick + 1, totalTicks)
                     } ?: totalTicks
                     val dur = (nextTick - cursorTick).coerceAtLeast(1)
                     sb.appendLine("""      <note><rest/><duration>$dur</duration></note>""")
