@@ -209,6 +209,25 @@ fun HandwritingChordPad(
         selectedCandidate = PadCandidate.Chord(transform(base))
     }
 
+    fun toggleSevenInQuality(q: String): String = when {
+        q == "7" -> ""
+        q == "" -> "7"
+        q == "-" -> "-7"
+        q == "-7" -> "-"
+        q == "+" -> "+7"
+        q == "+7" -> "+"
+        q == "o" -> "o7"
+        q == "o7" -> "o"
+        q == "ø" -> "ø7"
+        q == "ø7" -> "ø"
+        q == "sus4" -> "7sus4"
+        q == "7sus4" -> "sus4"
+        q == "sus2" -> "7sus2"
+        q == "7sus2" -> "sus2"
+        q.endsWith("7") -> q.removeSuffix("7")
+        else -> "${q}7"
+    }
+
     Surface(color = panelBg, contentColor = Color.White, shadowElevation = 14.dp, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxSize().navigationBarsPadding().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.width(72.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -235,7 +254,7 @@ fun HandwritingChordPad(
                 }
             }
 
-            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(color = zoneBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val preview = selectedCandidate?.label() ?: if (rawHint.isNotBlank()) "? ($rawHint)" else "Escribe el acorde (ej: G, C#m7, C/D, x)"
@@ -309,25 +328,35 @@ fun HandwritingChordPad(
                     }
                 }
 
-                Row(Modifier.height(30.dp).fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Dos filas compactas para que el 7 y TODOS los símbolos estén siempre visibles sin scroll
+                Row(Modifier.height(27.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf("♯" to 1, "♭" to -1, "♮" to 0, "𝄪" to 2, "𝄫" to -2).forEach { (sym, alt) ->
-                        Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
-                            .clickable { modifyCurrentChord { it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt) } }
-                            .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
+                            .clickable { modifyCurrentChord { it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt) } }, contentAlignment = Alignment.Center) {
                             Text(sym, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
-                    listOf("-", "+", "o", "ø", "Δ", "sus2", "sus4", "7").forEach { q ->
-                        Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
-                            .clickable { modifyCurrentChord { it.copy(qualityText = if (it.qualityText == q) "" else q) } }
-                            .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            Text(q, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Box(Modifier.weight(1.25f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(Color(0xFF4A2525))
+                        .clickable { selectedCandidate = PadCandidate.NoChord }, contentAlignment = Alignment.Center) {
+                        Text("N.C.", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+                Row(Modifier.height(28.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(Modifier.weight(0.95f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(orange.copy(alpha = 0.85f))
+                        .clickable { modifyCurrentChord { it.copy(qualityText = toggleSevenInQuality(it.qualityText)) } }, contentAlignment = Alignment.Center) {
+                        Text("7", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                    listOf("-", "+", "o", "ø", "Δ").forEach { q ->
+                        Box(Modifier.weight(0.9f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
+                            .clickable { modifyCurrentChord { it.copy(qualityText = if (it.qualityText == q) "" else q) } }, contentAlignment = Alignment.Center) {
+                            Text(q, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
-                    Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(Color(0xFF4A2525))
-                        .clickable { selectedCandidate = PadCandidate.NoChord }
-                        .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                        Text("N.C.", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    listOf("sus2", "sus4").forEach { q ->
+                        Box(Modifier.weight(1.2f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
+                            .clickable { modifyCurrentChord { it.copy(qualityText = if (it.qualityText == q) "" else q) } }, contentAlignment = Alignment.Center) {
+                            Text(q, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        }
                     }
                 }
             }
