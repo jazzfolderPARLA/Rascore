@@ -39,6 +39,7 @@ fun MeasureCell(
     measure: ParsedMeasure, isFirstColumn: Boolean, isLastColumn: Boolean, prevHasRepeatEnd: Boolean,
     hideTimeSigInside: Boolean, nextHasLeftBar: Boolean, slotCount: Int,
     nextTimeSig: Pair<Int, Int>? = null,
+    isSelectedForCopy: Boolean = false,
     editBeatSlots: Int = 4, selectedBeatSlot: Int? = null,
     reserveTopSpace: Boolean, reserveAnnSpace: Boolean, reserveBottomSpace: Boolean,
     barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, plainTopDp: Dp = 4.dp,
@@ -62,7 +63,17 @@ fun MeasureCell(
     val hasEndingBracket = measure.endingRole != EndingSpanRole.NONE && measure.endingNumber != null
     val hasEndingLabel = (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) && !measure.endingNumber.isNullOrBlank()
 
-    Box(modifier = cellModifier.height(totalCellHeightDp)) {
+    Box(
+        modifier = cellModifier
+            .height(totalCellHeightDp)
+            .then(
+                if (isSelectedForCopy) {
+                    Modifier
+                        .background(Color(0xFFE66000).copy(alpha = 0.28f), RoundedCornerShape(4.dp))
+                        .border(1.8.dp, Color(0xFFE66000), RoundedCornerShape(4.dp))
+                } else Modifier
+            )
+    ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val topY = topBarOffsetDp.toPx()
             val bottomY = size.height - bottomPadDp.toPx()
@@ -120,7 +131,6 @@ fun MeasureCell(
                 !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
             }
 
-            // Indicación de compás del compás siguiente dibujada A LA IZQUIERDA de la barra de compás
             var rightReserve = when { measure.repeatEnd -> 19.dp.toPx(); measure.finalBarEnd -> 10.dp.toPx(); measure.doubleBarEnd -> 9.dp.toPx(); else -> 5.dp.toPx() }
             if (nextTimeSig != null) {
                 val maxTsW = 20.dp.toPx()
