@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 fun MeasureCell(
     measure: ParsedMeasure, isFirstColumn: Boolean, isLastColumn: Boolean, prevHasRepeatEnd: Boolean,
     hideTimeSigInside: Boolean, nextHasLeftBar: Boolean, slotCount: Int,
+    nextTimeSig: Pair<Int, Int>? = null,
     editBeatSlots: Int = 4, selectedBeatSlot: Int? = null,
     reserveTopSpace: Boolean, reserveAnnSpace: Boolean, reserveBottomSpace: Boolean,
     barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, plainTopDp: Dp = 4.dp,
@@ -51,7 +52,6 @@ fun MeasureCell(
     val transposedChords = remember(measure.chords, transposeSemitones, targetFifths, sourceFifths) {
         measure.chords.map { ChordTransposer.transposeSymbol(it.chord, transposeSemitones, targetFifths, sourceFifths) }
     }
-    val shownTimeSig = if (hideTimeSigInside) null else measure.timeSignatureChange
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
     val hasTopBand = reserveTopSpace || reserveAnnSpace
@@ -97,17 +97,6 @@ fun MeasureCell(
                 }
             }
 
-            var tsReserveEnd = leftBarEndX
-            if (shownTimeSig != null) {
-                val tsStartX = leftBarEndX + 2.5.dp.toPx()
-                val maxTsW = 22.dp.toPx()
-                val tsW = ChordRenderer.measureTimeSignatureWidth(shownTimeSig.first, shownTimeSig.second, barH, chordTypeface, maxTsW)
-                drawIntoCanvas { canvas ->
-                    ChordRenderer.drawTimeSignature(canvas.nativeCanvas, shownTimeSig.first, shownTimeSig.second, tsStartX + tsW / 2f, topY, bottomY, chordTypeface, chartInk.toArgb(), maxTsW)
-                }
-                tsReserveEnd = tsStartX + tsW + 3.dp.toPx()
-            }
-
             val rightEdge = if (isLastColumn) size.width - 1.5.dp.toPx() else size.width
             val repeatEndOuterX = size.width - (if (isLastColumn) 1.5.dp.toPx() else 2.5.dp.toPx())
             when {
@@ -129,6 +118,21 @@ fun MeasureCell(
                     drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
                 }
                 !nextHasLeftBar -> drawLine(barColor, Offset(rightEdge, topY), Offset(rightEdge, bottomY), strokeWidth = thinW)
+            }
+
+            // Indicación de compás del compás siguiente dibujada A LA IZQUIERDA de la barra de compás
+            var rightReserve = when { measure.repeatEnd -> 19.dp.toPx(); measure.finalBarEnd -> 10.dp.toPx(); measure.doubleBarEnd -> 9.dp.toPx(); else -> 5.dp.toPx() }
+            if (nextTimeSig != null) {
+                val maxTsW = 20.dp.toPx()
+                val tsW = ChordRenderer.measureTimeSignatureWidth(nextTimeSig.first, nextTimeSig.second, barH, chordTypeface, maxTsW)
+                val tsCenterX = size.width - rightReserve - tsW / 2f
+                drawIntoCanvas { canvas ->
+                    ChordRenderer.drawTimeSignature(
+                        canvas.nativeCanvas, nextTimeSig.first, nextTimeSig.second,
+                        tsCenterX, topY, bottomY, chordTypeface, chartInk.toArgb(), maxTsW
+                    )
+                }
+                rightReserve += tsW + 4.dp.toPx()
             }
 
             if (hasTopMarks) {
@@ -175,9 +179,8 @@ fun MeasureCell(
                 }
                 MeasureRepeatMode.TWO_BAR_FIRST -> {}
                 MeasureRepeatMode.NONE -> {
-                    val innerLeft = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 7.dp.toPx() else 4.dp.toPx()) + 2.dp.toPx()
-                    val rightReserve = when { measure.repeatEnd -> 19.dp.toPx(); measure.finalBarEnd -> 10.dp.toPx(); measure.doubleBarEnd -> 9.dp.toPx(); else -> 5.dp.toPx() }
-                    val innerRight = size.width - rightReserve
+                    val innerLeft = maxOf(leftBarEndX, if (prevHasRepeatEnd) 7.dp.toPx() else 4.dp.toPx()) + 2.dp.toPx()
+                    val innerRight = (size.width - rightReserve).coerceAtLeast(innerLeft + 8f)
                     drawIntoCanvas { canvas ->
                         val nc = canvas.nativeCanvas
                         if (isEditMode) {
@@ -215,7 +218,7 @@ fun MeasureCell(
         val leftPad = when {
             hasTopMarks && reserveAnnSpace -> 22.dp; measure.repeatStart -> 20.dp; measure.doubleBarStart -> 10.dp; prevHasRepeatEnd -> 6.dp; else -> 4.dp
         }
-        val rightPad = if (measure.repeatEnd) 18.dp else 5.dp
+        val rightPad = if (measure.repeatEnd) 18.dp else if (nextTimeSig != null) 24.dp else 5.dp
 
         Column(Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPadDp)) {
             if (reserveAnnSpace) {
