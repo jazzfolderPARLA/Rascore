@@ -113,16 +113,18 @@ object PdfExporter {
         var canvas = page.canvas
         var y = drawHeader(canvas, song, chordTf, bravuraTf)
 
-        val rows = buildRows(song.measures, song.barsPerLine)
+        val defBarCells = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
+        val minCols = maxOf(4, song.barsPerLine)
+        val rowTargetUnits = minCols * defBarCells
+        val rows = buildRows(song.measures, song.barsPerLine, defBarCells)
         val annByMeasure = annotations.groupBy { it.measureNumber }
         val usableW = PAGE_W - 2f * MARGIN_X - GUTTER_W
-        val minCols = maxOf(4, song.barsPerLine)
-        val defBarCells = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
         var runningTs = song.beatsPerMeasure to song.beatType
 
         rows.forEachIndexed { rIdx, row ->
             val hasCustom = row.any { it.customCellCount != null }
-            val totalUnits = if (hasCustom) row.sumOf { (it.customCellCount ?: defBarCells) }.coerceAtLeast(1) else maxOf(minCols, row.size)
+            val sumUnits = row.sumOf { (it.customCellCount ?: defBarCells) }
+            val totalUnits = if (hasCustom) maxOf(rowTargetUnits, sumUnits).coerceAtLeast(1) else maxOf(minCols, row.size)
             val hasTopMarks = row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || it.hasFermata || !it.staffText.isNullOrBlank() }
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
@@ -154,7 +156,7 @@ object PdfExporter {
                 val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
                 drawMeasure(
                     canvas, m, curX, y, cellW, topBand, barH, bottomReserve,
-                    col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar,
+                    col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar, nextM?.timeSignatureChange,
                     shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: mDefaultSlots,
                     chordTf, bravuraTf
                 )
@@ -181,6 +183,7 @@ object PdfExporter {
     private fun drawMeasure(
         canvas: Canvas, m: ParsedMeasure, x: Float, y: Float, w: Float, topBand: Float, barH: Float, bottomReserve: Float,
         isFirstCol: Boolean, isLastCol: Boolean, prevHasRepeatEnd: Boolean, nextHasLeftBar: Boolean,
+        nextTimeSig: Pair<Int, Int>?,
         shift: Int, targetFifths: Int, sourceFifths: Int, anns: List<MeasureAnnotationEntity>, slotCount: Int, chordTf: Typeface, bravuraTf: Typeface
     ) {
         val barTop = y + topBand; val barBot = barTop + barH; val midY = (barTop + barBot) / 2f
@@ -210,15 +213,6 @@ object PdfExporter {
             isFirstCol -> { canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); leftBarExtent = (leftBarX - x) + 2.5f }
         }
 
-        val timeSig = if (isFirstCol) null else m.timeSignatureChange
-        var tsReserveEnd = leftBarExtent
-        if (timeSig != null) {
-            val tsStartX = x + leftBarExtent + 2.5f
-            val tsW = ChordRenderer.measureTimeSignatureWidth(timeSig.first, timeSig.second, barH, chordTf, 20f)
-            ChordRenderer.drawTimeSignature(canvas, timeSig.first, timeSig.second, tsStartX + tsW / 2f, barTop, barBot, chordTf, Color.BLACK, 20f)
-            tsReserveEnd = (tsStartX - x) + tsW + 2.5f
-        }
-
         val rightEdge = if (isLastCol) x + w - 1f else x + w
         val repeatEndOuterX = x + w - (if (isLastCol) 1f else 2f)
         when {
@@ -233,6 +227,15 @@ object PdfExporter {
             m.finalBarEnd -> { canvas.drawRect(rightEdge - thickW, barTop, rightEdge, barBot, fillP); canvas.drawLine(rightEdge - thickW - 2.6f, barTop, rightEdge - thickW - 2.6f, barBot, lineP) }
             m.doubleBarEnd -> if (!nextHasLeftBar) { canvas.drawLine(rightEdge - 3.5f, barTop, rightEdge - 3.5f, barBot, lineP); canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP) }
             !nextHasLeftBar -> canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP)
+        }
+
+        // Indicación de compás del siguiente compás A LA IZQUIERDA de la barra
+        var rightPad = when { m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
+        if (nextTimeSig != null) {
+            val maxTsW = 18f
+            val tsW = ChordRenderer.measureTimeSignatureWidth(nextTimeSig.first, nextTimeSig.second, barH, chordTf, maxTsW)
+            ChordRenderer.drawTimeSignature(canvas, nextTimeSig.first, nextTimeSig.second, (x + w) - rightPad - tsW / 2f, barTop, barBot, chordTf, Color.BLACK, maxTsW)
+            rightPad += tsW + 3.5f
         }
 
         val hasTopMarks = m.rehearsalMark != null || m.hasSegno || m.hasCoda || m.hasFermata || !m.staffText.isNullOrBlank()
@@ -277,9 +280,8 @@ object PdfExporter {
             MeasureRepeatMode.NONE -> {
                 val chords = m.chords.map { ChordTransposer.transposeSymbol(it.chord, shift, targetFifths, sourceFifths) }
                 if (chords.isNotEmpty()) {
-                    val leftPad = maxOf(tsReserveEnd, if (prevHasRepeatEnd) 6f else 4f) + 2f
-                    val rightPad = when { m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
-                    ChordRenderer.drawMeasureChords(canvas, chords, x + leftPad, x + w - rightPad, midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
+                    val leftPad = maxOf(leftBarExtent, if (prevHasRepeatEnd) 6f else 4f) + 2f
+                    ChordRenderer.drawMeasureChords(canvas, chords, x + leftPad, (x + w - rightPad).coerceAtLeast(x + leftPad + 6f), midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
                 }
             }
         }
@@ -310,14 +312,19 @@ object PdfExporter {
         }
     }
 
-    private fun buildRows(measures: List<ParsedMeasure>, barsPerLine: Int): List<List<ParsedMeasure>> {
+    private fun buildRows(measures: List<ParsedMeasure>, barsPerLine: Int, defBarCells: Int): List<List<ParsedMeasure>> {
         val maxCols = if (barsPerLine >= 8) 8 else 4
+        val rowTargetUnits = maxCols * defBarCells
         val rows = mutableListOf<List<ParsedMeasure>>()
         var current = mutableListOf<ParsedMeasure>()
+        var curUnits = 0
         for (m in measures) {
-            if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
-            current.add(m)
-            if (current.size >= maxCols) { rows.add(current); current = mutableListOf() }
+            val mUnits = m.customCellCount ?: defBarCells
+            val hasCustom = m.customCellCount != null || current.any { it.customCellCount != null }
+            if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) {
+                rows.add(current); current = mutableListOf(); curUnits = 0
+            }
+            current.add(m); curUnits += mUnits
         }
         if (current.isNotEmpty()) rows.add(current)
         return rows
