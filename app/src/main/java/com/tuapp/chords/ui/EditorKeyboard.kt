@@ -78,6 +78,12 @@ fun EditorKeyboard(
         if (awaitingBass && it.bassStep == null) "$txt/" else txt
     } ?: "—"
 
+    val orangeChipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = orange,
+        selectedLabelColor = Color.White,
+        labelColor = Color.White
+    )
+
     Surface(color = panelBg, contentColor = Color.White, shadowElevation = 12.dp, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -96,7 +102,9 @@ fun EditorKeyboard(
                         Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
-                IconButton(onClick = onDone, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Check, "Guardar", tint = Color(0xFFFFD54F), modifier = Modifier.size(18.dp)) }
+                Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(orange).clickable { onDone() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, "OK", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
             }
 
             when (tabMode) {
@@ -166,15 +174,23 @@ fun EditorKeyboard(
                     var txtInput by remember(cursor.measureIndex, isBottom) { mutableStateOf(existingTxt) }
                     val presets = listOf("to coda", "D.S. al Coda", "D.C. al Fine", "Fine", "7x", "2x", "3x", "Solo")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(isBottom, { isBottom = true }, { Text("Debajo del sistema") })
-                        FilterChip(!isBottom, { isBottom = false }, { Text("Encima del compás") })
+                        FilterChip(isBottom, { isBottom = true }, { Text("Debajo del sistema") }, colors = orangeChipColors)
+                        FilterChip(!isBottom, { isBottom = false }, { Text("Encima del compás") }, colors = orangeChipColors)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { presets.take(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } } }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { presets.drop(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } } }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(txtInput, { txtInput = it }, placeholder = { Text("Texto libre...") }, singleLine = true, modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-                        Button({ onSetMeasureText(isBottom, txtInput.trim().ifBlank { null }) }, colors = ButtonDefaults.buttonColors(containerColor = orange)) { Text("Poner") }
+                        OutlinedTextField(
+                            txtInput, { txtInput = it }, placeholder = { Text("Texto libre...") }, singleLine = true, modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                                focusedBorderColor = orange, unfocusedBorderColor = Color(0xFF555566), cursorColor = orange
+                            )
+                        )
+                        Button(
+                            { onSetMeasureText(isBottom, txtInput.trim().ifBlank { null }) },
+                            colors = ButtonDefaults.buttonColors(containerColor = orange, contentColor = Color.White)
+                        ) { Text("OK", fontWeight = FontWeight.Bold) }
                         IconButton({ txtInput = ""; onSetMeasureText(isBottom, null) }) { Icon(Icons.Default.Delete, "Borrar", tint = Color(0xFFFF8A80)) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -187,12 +203,12 @@ fun EditorKeyboard(
                     val curAnn = rhythmAnnotations.find { it.slotIndex == rhythmSelectedSlot }
                     val curDot = curAnn?.hasDot ?: false; val curTie = curAnn?.hasTieToNext ?: false
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(keyBg).clickable { onMoveRhythmSlot(-1) }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Anterior", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(38.dp, 30.dp).clip(RoundedCornerShape(7.dp)).background(keyBg).clickable { onMoveRhythmSlot(-1) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Casilla anterior", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
-                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(orange).clickable { onMoveRhythmSlot(1) }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Siguiente", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Box(Modifier.size(38.dp, 30.dp).clip(RoundedCornerShape(7.dp)).background(orange).clickable { onMoveRhythmSlot(1) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Casilla siguiente", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -210,7 +226,7 @@ fun EditorKeyboard(
                         for (s in 0 until rhythmSlotCount) {
                             val ann = rhythmAnnotations.find { it.slotIndex == s }; val sel = s == rhythmSelectedSlot
                             Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(6.dp))
-                                .background(when { sel -> orange.copy(alpha = 0.25f); ann != null -> keyAltBg; else -> keyBg })
+                                .background(when { sel -> orange.copy(alpha = 0.28f); ann != null -> keyAltBg; else -> keyBg })
                                 .border(if (sel) 2.dp else 0.dp, if (sel) orange else Color.Transparent, RoundedCornerShape(6.dp))
                                 .clickable { onSelectRhythmSlot(s) }, contentAlignment = Alignment.Center) {
                                 if (ann != null) RhythmGlyph(ann.symbolType, Color.White, 14.sp, ann.hasDot, Modifier.size(20.dp))
@@ -229,8 +245,8 @@ fun EditorKeyboard(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(curDot, { onSetRhythmSymbol(rhythmSelectedSlot, curAnn?.symbolType ?: MusicSymbolType.QUARTER_NOTE, !curDot, curTie) }, { Text("Puntillo") }, modifier = Modifier.weight(1f))
-                        FilterChip(curTie, { onSetRhythmSymbol(rhythmSelectedSlot, curAnn?.symbolType ?: MusicSymbolType.QUARTER_NOTE, curDot, !curTie) }, { Text("Ligadura") }, modifier = Modifier.weight(1f))
+                        FilterChip(curDot, { onSetRhythmSymbol(rhythmSelectedSlot, curAnn?.symbolType ?: MusicSymbolType.QUARTER_NOTE, !curDot, curTie) }, { Text("Puntillo") }, colors = orangeChipColors, modifier = Modifier.weight(1f))
+                        FilterChip(curTie, { onSetRhythmSymbol(rhythmSelectedSlot, curAnn?.symbolType ?: MusicSymbolType.QUARTER_NOTE, curDot, !curTie) }, { Text("Ligadura") }, colors = orangeChipColors, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -260,7 +276,7 @@ fun EditorKeyboard(
                         color = if (previewParsed != null || typed.isBlank() || typed.equals("x", true)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                 }
             },
-            confirmButton = { Button({ onTypeChord(typed); activePopup = EditorPopup.NONE }) { Text("Poner") } },
+            confirmButton = { Button({ onTypeChord(typed); activePopup = EditorPopup.NONE }) { Text("OK") } },
             dismissButton = { TextButton({ activePopup = EditorPopup.NONE }) { Text("Cancelar") } }
         )
     }
@@ -303,7 +319,7 @@ fun EditorKeyboard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(customSec, { customSec = it.take(6) }, label = { Text("Personalizado (ej. E, OUT)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    Button({ if (customSec.isNotBlank()) onSetRehearsal(customSec.trim().uppercase()); activePopup = EditorPopup.NONE }, enabled = customSec.isNotBlank()) { Text("Poner") }
+                    Button({ if (customSec.isNotBlank()) onSetRehearsal(customSec.trim().uppercase()); activePopup = EditorPopup.NONE }, enabled = customSec.isNotBlank()) { Text("OK") }
                 }
                 OutlinedButton({ onSetRehearsal(null); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar parte") }
             }
@@ -385,7 +401,7 @@ fun EditorKeyboard(
                 if (customMode) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(customText, { customText = it }, label = { Text("Número o vacío") }, singleLine = true, modifier = Modifier.weight(1f))
-                        Button({ onSetEnding(customText.trim()); activePopup = EditorPopup.NONE }) { Text("Poner") }
+                        Button({ onSetEnding(customText.trim()); activePopup = EditorPopup.NONE }) { Text("OK") }
                     }
                 }
                 OutlinedButton({ onSetEnding(null); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("Quitar") }
