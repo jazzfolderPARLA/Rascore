@@ -70,36 +70,63 @@ fun HandwritingChordPad(
     val zoneBg = Color(0xFF22222D); val btnBg = Color(0xFF2D2D3A)
 
     val model = remember {
-        val id = DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US")
-            ?: throw IllegalStateException("Modelo en-US no disponible")
-        DigitalInkRecognitionModel.builder(id).build()
+        runCatching {
+            DigitalInkRecognitionModelIdentifier.fromLanguageTag("en-US")
+                ?.let { DigitalInkRecognitionModel.builder(it).build() }
+        }.getOrNull()
     }
     val recognizer = remember(model) {
-        DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(model).build())
+        model?.let {
+            runCatching {
+                DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(it).build())
+            }.getOrNull()
+        }
     }
-    DisposableEffect(recognizer) { onDispose { runCatching { recognizer.close() } } }
+    var isDisposed by remember { mutableStateOf(false) }
+    DisposableEffect(recognizer) {
+        isDisposed = false
+        onDispose {
+            isDisposed = true
+            runCatching { recognizer?.close() }
+        }
+    }
 
     var modelReady by remember { mutableStateOf(false) }
     var modelStatus by remember { mutableStateOf("Comprobando modelo...") }
     var downloadRetry by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(model, downloadRetry) {
-        val mgr = RemoteModelManager.getInstance()
-        mgr.isModelDownloaded(model)
-            .addOnSuccessListener { downloaded ->
-                if (downloaded) {
-                    modelReady = true; modelStatus = ""
-                } else {
-                    modelStatus = "Descargando modelo escritura (solo 1ª vez)..."
-                    mgr.download(model, DownloadConditions.Builder().build())
-                        .addOnSuccessListener { modelReady = true; modelStatus = "" }
-                        .addOnFailureListener { modelStatus = "Sin conexión para descargar modelo" }
+        val m = model
+        if (m == null) {
+            modelStatus = "Modelo de escritura no disponible"
+            return@LaunchedEffect
+        }
+        runCatching {
+            val mgr = RemoteModelManager.getInstance()
+            mgr.isModelDownloaded(m)
+                .addOnSuccessListener { downloaded ->
+                    if (isDisposed) return@addOnSuccessListener
+                    if (downloaded) {
+                        modelReady = true; modelStatus = ""
+                    } else {
+                        modelStatus = "Descargando modelo escritura (solo 1ª vez)..."
+                        mgr.download(m, DownloadConditions.Builder().build())
+                            .addOnSuccessListener {
+                                if (!isDisposed) { modelReady = true; modelStatus = "" }
+                            }
+                            .addOnFailureListener {
+                                if (!isDisposed) modelStatus = "Sin conexión para descargar modelo"
+                            }
+                    }
                 }
-            }
-            .addOnFailureListener { modelStatus = "Error al comprobar modelo" }
+                .addOnFailureListener {
+                    if (!isDisposed) modelStatus = "Error al comprobar modelo"
+                }
+        }.onFailure {
+            if (!isDisposed) modelStatus = "Error al iniciar ML Kit"
+        }
     }
 
-    // Listas persistentes (NO recrear por cursor) para evitar congelar pointerInput
     val strokes = remember { mutableStateListOf<TimedStroke>() }
     val activePoints = remember { mutableStateListOf<TimedPoint>() }
     var strokeRev by remember { mutableIntStateOf(0) }
@@ -119,40 +146,61 @@ fun HandwritingChordPad(
         strokeRev++
     }
 
-    // Limpiar suavemente al cambiar de casilla/compás
     LaunchedEffect(cursor) { clearInk() }
 
     LaunchedEffect(strokeRev, modelReady, canvasW, canvasH) {
-        if (!modelReady) return@LaunchedEffect
-        val snap = strokes.toList()
-        if (snap.isEmpty()) { candidates = emptyList(); selectedCandidate = null; rawHint = ""; return@LaunchedEffect }
+        val rec = recognizer ?: return@LaunchedEffect
+        if (!modelReady || isDisposed) return@LaunchedEffect
+        val snap = strokes.toList().filter { it.isNotEmpty() }
+        if (snap.isEmpty()) {
+            candidates = emptyList(); selectedCandidate = null; rawHint = ""
+            return@LaunchedEffect
+        }
         delay(260L)
-        val inkBuilder = Ink.builder()
-        snap.forEach { s ->
-            val sb = Ink.Stroke.builder()
-            s.forEach { pt -> sb.addPoint(Ink.Point.create(pt.offset.x, pt.offset.y, pt.timeMs)) }
-            inkBuilder.addStroke(sb.build())
-        }
-        val task = if (canvasW > 10 && canvasH > 10) {
-            val ctx = RecognitionContext.builder()
-                .setWritingArea(WritingArea(canvasW.toFloat(), canvasH.toFloat()))
-                .build()
-            recognizer.recognize(inkBuilder.build(), ctx)
-        } else {
-            recognizer.recognize(inkBuilder.build())
-        }
-        task.addOnSuccessListener { res ->
-            val rawTexts = res.candidates.map { it.text.trim() }.filter { it.isNotEmpty() }
-            rawHint = rawTexts.firstOrNull().orEmpty()
-            val parsed = mutableListOf<PadCandidate>()
-            val seen = mutableSetOf<String>()
-            for (txt in rawTexts) {
-                val c = ChordGrammarFilter.parse(txt) ?: continue
-                if (seen.add(c.label())) parsed.add(c)
-                if (parsed.size >= 5) break
+        if (isDisposed) return@LaunchedEffect
+
+        runCatching {
+            val inkBuilder = Ink.builder()
+            var lastTime = 0L
+            snap.forEach { s ->
+                val sb = Ink.Stroke.builder()
+                s.forEach { pt ->
+                    if (pt.offset.x.isFinite() && pt.offset.y.isFinite()) {
+                        val safeT = if (pt.timeMs >= lastTime) pt.timeMs else lastTime + 1L
+                        lastTime = safeT
+                        sb.addPoint(Ink.Point.create(pt.offset.x, pt.offset.y, safeT))
+                    }
+                }
+                inkBuilder.addStroke(sb.build())
             }
-            candidates = parsed
-            selectedCandidate = parsed.firstOrNull()
+            val ink = inkBuilder.build()
+            val task = if (canvasW > 10 && canvasH > 10) {
+                val ctx = RecognitionContext.builder()
+                    .setPreContext("")
+                    .setWritingArea(WritingArea(canvasW.toFloat(), canvasH.toFloat()))
+                    .build()
+                rec.recognize(ink, ctx)
+            } else {
+                rec.recognize(ink)
+            }
+            task.addOnSuccessListener { res ->
+                if (isDisposed) return@addOnSuccessListener
+                val rawTexts = res.candidates.map { it.text.trim() }.filter { it.isNotEmpty() }
+                rawHint = rawTexts.firstOrNull().orEmpty()
+                val parsed = mutableListOf<PadCandidate>()
+                val seen = mutableSetOf<String>()
+                for (txt in rawTexts) {
+                    val c = ChordGrammarFilter.parse(txt) ?: continue
+                    if (seen.add(c.label())) parsed.add(c)
+                    if (parsed.size >= 5) break
+                }
+                candidates = parsed
+                selectedCandidate = parsed.firstOrNull()
+            }.addOnFailureListener {
+                if (!isDisposed) rawHint = "Error reconocimiento"
+            }
+        }.onFailure {
+            if (!isDisposed) rawHint = "No se pudo leer el trazo"
         }
     }
 
