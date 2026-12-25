@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +20,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
@@ -26,11 +30,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
@@ -124,9 +132,35 @@ fun ChordSheetScreen(
     var awaitingBass by remember { mutableStateOf(false) }
     var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
 
+    // Selección por pulsación larga + arrastre y portapapeles
+    val measureBounds = remember { mutableStateMapOf<Int, ComposeRect>() }
+    var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
+    var selectionStart by remember { mutableStateOf<Int?>(null) }
+    var selectionEnd by remember { mutableStateOf<Int?>(null) }
+    var showSelectionSheet by remember { mutableStateOf(false) }
+    var clipboard by remember { mutableStateOf<ChartClipboard?>(null) }
+    var selectedScope by remember { mutableStateOf(ClipboardScope.ALL) }
+
+    val selectedRange: IntRange? = remember(selectionStart, selectionEnd) {
+        val s = selectionStart; val e = selectionEnd
+        if (s != null && e != null) minOf(s, e)..maxOf(s, e) else null
+    }
+
+    LaunchedEffect(editableSong.measures.size) {
+        measureBounds.keys.retainAll { it < editableSong.measures.size }
+    }
+
+    fun clearSelection() {
+        selectionStart = null; selectionEnd = null; showSelectionSheet = false
+    }
+
+    fun findMeasureAtRoot(rootPt: Offset): Int? =
+        measureBounds.entries.firstOrNull { (_, rect) -> rect.contains(rootPt) }?.key
+
     fun enterEditMode() {
         preEditSnapshot = EditorSnapshot(editableSong, editableAnns, editableGrids)
         undoStack.clear()
+        clearSelection()
         showControlsBar = false
         isHandwritingMode = false
         isEditMode = true
@@ -138,6 +172,7 @@ fun ChordSheetScreen(
         editableGrids = preEditSnapshot.grids
         onSaveFullSongWithExtras(preEditSnapshot.song, preEditSnapshot.annotations, preEditSnapshot.grids)
         undoStack.clear()
+        clearSelection()
         awaitingBass = false
         isHandwritingMode = false
         isEditMode = false
@@ -217,6 +252,11 @@ fun ChordSheetScreen(
     val activeRhythmSlots = gridsByMeasure[activeMeasureNum]
         ?: defaultBeatsPerMeasure(activeMeasureTs.first, activeMeasureTs.second).coerceIn(2, 12)
 
+    val orangeChipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = toolBarOrange,
+        selectedLabelColor = Color.White
+    )
+
     Column(
         modifier = Modifier.fillMaxSize().background(chartBg)
             .pointerInput(isEditMode) { detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar }) }
@@ -229,13 +269,45 @@ fun ChordSheetScreen(
                 ) {
                     Icon(Icons.Default.Edit, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isHandwritingMode) "Escritura manuscrita" else "Editando", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text(if (isHandwritingMode) "Escritura manuscrita" else "Editando (mantén pulsado para seleccionar)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButton(onClick = { discardAndExitEdit() }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Close, "Descartar cambios", tint = Color.White)
                     }
                     Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = { isEditMode = false; isHandwritingMode = false; awaitingBass = false }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { clearSelection(); isEditMode = false; isHandwritingMode = false; awaitingBass = false }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Check, "Guardar y salir", tint = Color(0xFFFFEE58))
+                    }
+                }
+            }
+            clipboard?.let { clip ->
+                Surface(color = Color(0xFF2B2B36), contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
+                        Text(
+                            "${clip.items.size} comp. (${clip.scope.label})",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val res = ChartEditorOps.pasteAt(editableSong, editorCursor.measureIndex, clip, editableAnns, editableGrids)
+                                applyFullEdit(res.song, res.annotations, res.grids)
+                                editorCursor = res.cursor
+                            },
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = toolBarOrange, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Pegar en C.${editorCursor.measureIndex + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { clipboard = null }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Default.Close, "Limpiar", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -246,6 +318,29 @@ fun ChordSheetScreen(
                 modifier = Modifier.fillMaxSize()
                     .then(if (isEditMode) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
                     .padding(horizontal = 3.dp, vertical = 2.dp)
+                    .onGloballyPositioned { containerRootOffset = it.boundsInRoot().topLeft }
+                    .pointerInput(isEditMode) {
+                        if (!isEditMode) return@pointerInput
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { localOffset ->
+                                val hit = findMeasureAtRoot(containerRootOffset + localOffset)
+                                if (hit != null) {
+                                    selectionStart = hit
+                                    selectionEnd = hit
+                                    showSelectionSheet = false
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val hit = findMeasureAtRoot(containerRootOffset + change.position)
+                                if (hit != null) selectionEnd = hit
+                            },
+                            onDragEnd = {
+                                if (selectionStart != null && selectionEnd != null) showSelectionSheet = true
+                            },
+                            onDragCancel = { clearSelection() }
+                        )
+                    }
             ) {
                 val isLandscape = maxWidth > maxHeight
                 val rowCount = measureRows.size.coerceAtLeast(1)
@@ -351,6 +446,7 @@ fun ChordSheetScreen(
                                     prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = true,
                                     nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
                                     nextTimeSig = nextM?.timeSignatureChange,
+                                    isSelectedForCopy = isEditMode && selectedRange?.contains(globalIdx) == true,
                                     slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
                                     editBeatSlots = beatCount, selectedBeatSlot = selSlot,
                                     reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
@@ -361,7 +457,9 @@ fun ChordSheetScreen(
                                     chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
                                     onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM; isHandwritingMode = false },
                                     onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editorTabMode = EditorTabMode.CHORDS },
-                                    modifier = Modifier.weight(cellWeight)
+                                    modifier = Modifier.weight(cellWeight).onGloballyPositioned { coords ->
+                                        measureBounds[globalIdx] = coords.boundsInRoot()
+                                    }
                                 )
                             }
                             if (hasCustomWeights) {
@@ -411,7 +509,7 @@ fun ChordSheetScreen(
                 onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta) },
                 onCommitChord = { sym -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, sym)) },
                 onSetTensionDirectly = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
-                modifier = Modifier.fillMaxHeight(0.46f)
+                modifier = Modifier.fillMaxHeight(0.48f)
             )
         } else if (isEditMode) {
             EditorKeyboard(
@@ -514,8 +612,78 @@ fun ChordSheetScreen(
                 onChangeRhythmSubdivision = { cnt -> onChangeMeasureSlots(activeMeasureNum, cnt); if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1 },
                 onSetRhythmSymbol = { sIdx, sym, dot, tie -> onSaveAnnotation(activeMeasureNum, sIdx, sym, dot, tie) },
                 onDeleteRhythmSlot = { sIdx -> onDeleteAnnotation(activeMeasureNum, sIdx) },
-                onDone = { isEditMode = false; awaitingBass = false }
+                onDone = { clearSelection(); isEditMode = false; awaitingBass = false }
             )
+        }
+    }
+
+    if (showSelectionSheet && selectedRange != null) {
+        val range = selectedRange
+        val count = range.last - range.first + 1
+        val title = if (count == 1) "Compás ${range.first + 1}" else "Compases ${range.first + 1} – ${range.last + 1} ($count)"
+        ModalBottomSheet(onDismissRequest = { clearSelection() }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("¿Qué quieres copiar o cortar?", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClipboardScope.entries.forEach { sc ->
+                        FilterChip(
+                            selected = selectedScope == sc,
+                            onClick = { selectedScope = sc },
+                            label = { Text(sc.label, maxLines = 1, fontSize = 12.sp) },
+                            colors = orangeChipColors
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            clipboard = ChartEditorOps.copySelection(editableSong, range.first, range.last, selectedScope, editableAnns, editableGrids)
+                            editorCursor = EditorCursor(range.first, 0)
+                            clearSelection()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copiar")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val (clip, res) = ChartEditorOps.cutSelection(editableSong, range.first, range.last, selectedScope, editableAnns, editableGrids)
+                            clipboard = clip
+                            applyFullEdit(res.song, res.annotations, res.grids)
+                            editorCursor = res.cursor
+                            clearSelection()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.ContentCut, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Cortar")
+                    }
+                }
+                clipboard?.let { clip ->
+                    Button(
+                        onClick = {
+                            val res = ChartEditorOps.pasteAt(editableSong, range.first, clip, editableAnns, editableGrids)
+                            applyFullEdit(res.song, res.annotations, res.grids)
+                            editorCursor = res.cursor
+                            clearSelection()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = toolBarOrange, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.ContentPaste, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pegar aquí (${clip.items.size} comp. • ${clip.scope.label})")
+                    }
+                }
+                TextButton(onClick = { clearSelection() }, modifier = Modifier.align(Alignment.End)) { Text("Cancelar") }
+            }
         }
     }
 
