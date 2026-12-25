@@ -206,10 +206,11 @@ fun ChordSheetScreen(
             ?: keyList.firstOrNull { it.semitoneFromC == targetSemi }?.label ?: originalKey.label
     }
 
+    val defBarCells = if (editableSong.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType)
     val annotationsByMeasure = remember(editableAnns) { editableAnns.groupBy { it.measureNumber } }
     val gridsByMeasure = remember(editableGrids) { editableGrids.associate { it.measureNumber to it.slotCount } }
-    val measureRows = remember(editableSong.measures, editableSong.barsPerLine) {
-        buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine)
+    val measureRows = remember(editableSong.measures, editableSong.barsPerLine, defBarCells) {
+        buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine, defBarCells)
     }
     val activeMeasureTs = ChartEditorOps.timeSigAt(editableSong, editorCursor.measureIndex)
     val activeMeasureNum = editableSong.measures.getOrNull(editorCursor.measureIndex)?.number ?: 1
@@ -275,7 +276,7 @@ fun ChordSheetScreen(
                     ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
                 }
                 val minColsPerRow = maxOf(4, editableSong.barsPerLine)
-                val defBarCells = if (editableSong.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType)
+                val rowTargetUnits = minColsPerRow * defBarCells
 
                 LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(rowGapDp)) {
                     item {
@@ -321,7 +322,7 @@ fun ChordSheetScreen(
                         val gutterTimeSig = rowPairs.firstOrNull()?.second?.timeSignatureChange
                             ?: if (rowIndex == 0) (editableSong.beatsPerMeasure to editableSong.beatType) else null
                         val hasCustomWeights = rowPairs.any { (_, m) -> m.customCellCount != null }
-                        val colsInRow = if (hasCustomWeights) rowPairs.size else maxOf(minColsPerRow, rowPairs.size)
+                        val rowUsedUnits = rowPairs.sumOf { (_, m) -> m.customCellCount ?: defBarCells }
                         val topBarOffsetDp = if (rowHasTop || rowHasAnnotations) topBandDp else plainTopDp
                         val bottomPadDp = if (rowHasBottom) bottomBandDp else plainBottomDp
 
@@ -337,36 +338,38 @@ fun ChordSheetScreen(
                                     }
                                 }
                             }
-                            for (col in 0 until colsInRow) {
-                                val pair = rowPairs.getOrNull(col)
-                                if (pair != null) {
-                                    val (globalIdx, measure) = pair
-                                    val prevM = rowPairs.getOrNull(col - 1)?.second
-                                    val nextM = rowPairs.getOrNull(col + 1)?.second
-                                    val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
-                                    val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
-                                    val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
-                                    val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
-                                    val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
-                                    MeasureCell(
-                                        measure = measure, isFirstColumn = (col == 0), isLastColumn = (col == rowPairs.lastIndex),
-                                        prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = (col == 0),
-                                        nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
-                                        slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
-                                        editBeatSlots = beatCount, selectedBeatSlot = selSlot,
-                                        reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
-                                        barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
-                                        transposeSemitones = effectiveShift, targetFifths = effectiveFifths, sourceFifths = editableSong.originalFifths,
-                                        annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
-                                        chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
-                                        chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
-                                        onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM; isHandwritingMode = false },
-                                        onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editorTabMode = EditorTabMode.CHORDS },
-                                        modifier = Modifier.weight(cellWeight)
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
+                            rowPairs.forEachIndexed { col, (globalIdx, measure) ->
+                                val prevM = rowPairs.getOrNull(col - 1)?.second
+                                val nextM = rowPairs.getOrNull(col + 1)?.second
+                                val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
+                                val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
+                                val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
+                                val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
+                                val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
+                                MeasureCell(
+                                    measure = measure, isFirstColumn = (col == 0), isLastColumn = (col == rowPairs.lastIndex),
+                                    prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = true,
+                                    nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
+                                    nextTimeSig = nextM?.timeSignatureChange,
+                                    slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
+                                    editBeatSlots = beatCount, selectedBeatSlot = selSlot,
+                                    reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
+                                    barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
+                                    transposeSemitones = effectiveShift, targetFifths = effectiveFifths, sourceFifths = editableSong.originalFifths,
+                                    annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
+                                    chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
+                                    chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
+                                    onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM; isHandwritingMode = false },
+                                    onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editorTabMode = EditorTabMode.CHORDS },
+                                    modifier = Modifier.weight(cellWeight)
+                                )
+                            }
+                            if (hasCustomWeights) {
+                                val remUnits = (rowTargetUnits - rowUsedUnits).coerceAtLeast(0)
+                                if (remUnits > 0) Spacer(modifier = Modifier.weight(remUnits.toFloat()))
+                            } else {
+                                val remCols = (minColsPerRow - rowPairs.size).coerceAtLeast(0)
+                                repeat(remCols) { Spacer(modifier = Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -491,6 +494,23 @@ fun ChordSheetScreen(
                     applySongEdit(editableSong.copy(measures = list))
                 },
                 onSelectRhythmSlot = { rhythmSelectedSlot = it },
+                onMoveRhythmSlot = { delta ->
+                    val measures = editableSong.measures
+                    if (measures.isNotEmpty()) {
+                        var mIdx = editorCursor.measureIndex.coerceIn(0, measures.lastIndex)
+                        var sIdx = rhythmSelectedSlot + delta
+                        fun slotsIn(i: Int): Int {
+                            val m = measures[i]
+                            val ts = ChartEditorOps.timeSigAt(editableSong, i)
+                            return gridsByMeasure[m.number] ?: defaultBeatsPerMeasure(ts.first, ts.second).coerceIn(2, 12)
+                        }
+                        while (sIdx < 0 && mIdx > 0) { mIdx--; sIdx += slotsIn(mIdx) }
+                        while (sIdx >= slotsIn(mIdx) && mIdx < measures.lastIndex) { sIdx -= slotsIn(mIdx); mIdx++ }
+                        val clampedSlot = sIdx.coerceIn(0, (slotsIn(mIdx) - 1).coerceAtLeast(0))
+                        editorCursor = EditorCursor(mIdx, 0)
+                        rhythmSelectedSlot = clampedSlot
+                    }
+                },
                 onChangeRhythmSubdivision = { cnt -> onChangeMeasureSlots(activeMeasureNum, cnt); if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1 },
                 onSetRhythmSymbol = { sIdx, sym, dot, tie -> onSaveAnnotation(activeMeasureNum, sIdx, sym, dot, tie) },
                 onDeleteRhythmSlot = { sIdx -> onDeleteAnnotation(activeMeasureNum, sIdx) },
@@ -568,14 +588,19 @@ private fun TransposeSharpFlatIcon(bravuraTypeface: Typeface, color: Color) {
     }
 }
 
-private fun buildMeasureRowsIndexed(measures: List<ParsedMeasure>, barsPerLine: Int): List<List<Pair<Int, ParsedMeasure>>> {
+private fun buildMeasureRowsIndexed(measures: List<ParsedMeasure>, barsPerLine: Int, defBarCells: Int): List<List<Pair<Int, ParsedMeasure>>> {
     val maxCols = if (barsPerLine >= 8) 8 else 4
+    val rowTargetUnits = maxCols * defBarCells
     val rows = mutableListOf<List<Pair<Int, ParsedMeasure>>>()
     var current = mutableListOf<Pair<Int, ParsedMeasure>>()
+    var curUnits = 0
     measures.forEachIndexed { idx, m ->
-        if (m.startsNewLine && current.isNotEmpty()) { rows.add(current); current = mutableListOf() }
-        current.add(idx to m)
-        if (current.size >= maxCols) { rows.add(current); current = mutableListOf() }
+        val mUnits = m.customCellCount ?: defBarCells
+        val hasCustom = m.customCellCount != null || current.any { it.second.customCellCount != null }
+        if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) {
+            rows.add(current); current = mutableListOf(); curUnits = 0
+        }
+        current.add(idx to m); curUnits += mUnits
     }
     if (current.isNotEmpty()) rows.add(current)
     return rows
