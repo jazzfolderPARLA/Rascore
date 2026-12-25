@@ -50,7 +50,6 @@ import com.tuapp.chords.parser.ChordTransposer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import kotlin.math.abs
 
 private data class TimedPoint(val offset: Offset, val timeMs: Long)
 private typealias TimedStroke = List<TimedPoint>
@@ -282,7 +281,6 @@ fun HandwritingChordPad(
                     }
                 }
 
-                // Lienzo único dividido con líneas de puntos en 3 zonas
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(zoneBg)
                         .border(1.5.dp, orange.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
@@ -306,7 +304,6 @@ fun HandwritingChordPad(
                             )
                         }
                 ) {
-                    // Guías visuales de las 3 zonas
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxHeight().padding(6.dp)) {
                             Text("Raíz · # b ♮ · /Bajo\nA–G · x = N.C.", fontSize = 9.5.sp, color = Color(0xFF6F6F80), lineHeight = 12.sp)
@@ -349,7 +346,6 @@ fun HandwritingChordPad(
                     }
                 }
 
-                // Dos filas compactas: 7 y todos los símbolos siempre visibles sin scroll
                 Row(Modifier.height(27.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf("♯" to 1, "♭" to -1, "♮" to 0, "𝄪" to 2, "𝄫" to -2).forEach { (sym, alt) ->
                         Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
@@ -459,7 +455,7 @@ private fun PadSideButton(
 }
 
 private object ZoneWhitelist {
-    private val leftRegex = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭♮]?)(?:/([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭♮]?))?$")
+    private val leftRegex = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭♮]?)(?:/([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?))?$")
     private val validTensions = setOf(
         "7", "Δ", "Δ7", "Δ9", "Δ13", "Δ7#11", "Δ7b5", "Δ7#5", "Δ7#9", "Δ9#11", "Δ13#11",
         "6", "6/9", "5", "9", "11", "13",
@@ -494,7 +490,6 @@ private object ZoneWhitelist {
 
     fun parseQuality(raws: List<String>, strokes: List<TimedStroke>): String {
         if (strokes.isEmpty()) return ""
-        // Geometría directa fiable para "-" y "+"
         if (strokes.size == 1) {
             val pts = strokes[0]
             val w = (pts.maxOf { it.offset.x } - pts.minOf { it.offset.x }).coerceAtLeast(1f)
@@ -531,12 +526,10 @@ private object ZoneWhitelist {
         for (raw in raws) {
             var t = raw.replace(" ", "").replace("♯", "#").replace("♭", "b").replace("−", "-").replace("–", "-")
             if (t.isEmpty()) continue
-            // Prohibir "1" suelto (G1 no existe!): priorizar "7" si el trazo parece un 7
             if (t in setOf("1", "I", "l", "T", "z", "Z", "?", "/")) {
                 if (looksLikeSeven(strokes) && seen.add("7")) out.add("7")
                 continue
             }
-            // En zona superior derecha, triángulo A / ^ / △ -> Δ
             t = when (t) {
                 "A", "^", "△", "Δ7" -> "Δ"
                 "a9", "A9", "addg" -> "add9"
@@ -577,6 +570,6 @@ private object ZoneWhitelist {
     }
 
     private fun parseAlter(s: String): Int = when (s) {
-        "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#"` -> 1; "b" -> -1; "♮" -> 0; else -> 0
+        "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#" -> 1; "b" -> -1; "♮" -> 0; else -> 0
     }
 }
