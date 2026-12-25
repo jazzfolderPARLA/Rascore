@@ -1,603 +1,498 @@
 package com.tuapp.chords.ui
 
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.Typeface
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.content.res.ResourcesCompat
-import com.tuapp.chords.R
-import com.tuapp.chords.data.*
-import com.tuapp.chords.parser.ParsedMeasure
-import com.tuapp.chords.parser.ParsedSong
-import com.tuapp.chords.parser.defaultBeatsPerMeasure
-import kotlin.math.abs
+import com.tuapp.chords.data.MeasureAnnotationEntity
+import com.tuapp.chords.data.MeasureGridEntity
+import com.tuapp.chords.parser.*
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
-val BravuraFontFamily = FontFamily(Font(R.font.bravura_text))
-val HandwrittenChordFont = FontFamily(Font(R.font.petaluma_script))
+enum class EditorTabMode { CHORDS, RHYTHM, TEXT }
 
-data class KeyChoice(val label: String, val semitoneFromC: Int, val fifths: Int)
+data class EditorCursor(val measureIndex: Int, val beatSlot: Int)
 
-private data class EditorSnapshot(
+data class FullShiftResult(
     val song: ParsedSong,
+    val cursor: EditorCursor,
     val annotations: List<MeasureAnnotationEntity>,
     val grids: List<MeasureGridEntity>
 )
 
-private val MajorKeys = listOf(
-    KeyChoice("C", 0, 0),    KeyChoice("C#", 1, 7),   KeyChoice("Db", 1, -5), KeyChoice("D", 2, 2),
-    KeyChoice("Eb", 3, -3),  KeyChoice("E", 4, 4),    KeyChoice("F", 5, -1),  KeyChoice("F#", 6, 6),
-    KeyChoice("Gb", 6, -6),  KeyChoice("G", 7, 1),    KeyChoice("G#", 8, 8),  KeyChoice("Ab", 8, -4),
-    KeyChoice("A", 9, 3),    KeyChoice("A#", 10, 10), KeyChoice("Bb", 10, -2), KeyChoice("B", 11, 5)
+val ChordTensionOptions = listOf(
+    "Δ", "-7", "ø7", "o7", "7",
+    "-", "o", "+", "6", "6/9",
+    "9", "7alt", "7b9", "7#9", "7sus4",
+    "Δ7#11", "Δ7b5", "Δ7#5", "Δ7#9",
+    "Δ9", "Δ9#11", "Δ13", "Δ13#11",
+    "-9", "-6", "-6/9", "-7b6", "-9b6",
+    "-11", "-13", "-b6", "-#5", "ø9",
+    "-Δ", "-Δ9", "-Δ11", "-Δ13", "oΔ",
+    "sus2", "sus4", "add2", "add4", "5",
+    "-add2", "-add4", "7sus2",
+    "7b9sus4", "7b9b13sus4", "7add3sus4", "9sus4", "13sus4",
+    "7#11", "7b5", "7#5", "7b13", "7#9#11",
+    "7#9b5", "7#9#5", "7b9#11", "7b9b5", "7b9#9",
+    "7b9b13", "7b9#5", "7add13",
+    "9#11", "9b5", "9#5",
+    "13", "13#11", "13#9", "13b9"
 )
 
-private val MinorKeys = listOf(
-    KeyChoice("Cm", 0, -3),  KeyChoice("C#m", 1, 4),  KeyChoice("Dm", 2, -1), KeyChoice("D#m", 3, 6),
-    KeyChoice("Ebm", 3, -6), KeyChoice("Em", 4, 1),   KeyChoice("Fm", 5, -4), KeyChoice("F#m", 6, 3),
-    KeyChoice("Gm", 7, -2),  KeyChoice("G#m", 8, 5),  KeyChoice("Am", 9, 0),  KeyChoice("A#m", 10, 7),
-    KeyChoice("Bbm", 10, -5),KeyChoice("Bm", 11, 2)
+private data class ShiftedRhythmItem(
+    val subFrac: Float,
+    val origGrid: Int,
+    val ann: MeasureAnnotationEntity
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ChordSheetScreen(
-    song: ParsedSong,
-    annotations: List<MeasureAnnotationEntity>,
-    measureGrids: List<MeasureGridEntity>,
-    settings: AppSettings,
-    initialTransposeSemitones: Int,
-    initialTargetFifths: Int?,
-    setlistPositionLabel: String? = null,
-    onBack: () -> Unit,
-    onSaveTranspose: (semitones: Int, targetFifths: Int) -> Unit,
-    onSaveAnnotation: (measureNumber: Int, slotIndex: Int, symbol: MusicSymbolType, hasDot: Boolean, hasTie: Boolean) -> Unit,
-    onDeleteAnnotation: (measureNumber: Int, slotIndex: Int) -> Unit,
-    onSaveMeasureAnnotations: (measureNumber: Int, slotCount: Int, items: List<MeasureAnnotationEntity>) -> Unit = { _, _, _ -> },
-    onChangeMeasureSlots: (measureNumber: Int, slotCount: Int) -> Unit,
-    onSaveMetadata: (title: String, composer: String, style: String, bpm: Int?, beatUnit: String, beatDot: Boolean) -> Unit = { _, _, _, _, _, _ -> },
-    onSaveFullSong: (ParsedSong) -> Unit = {},
-    onSaveFullSongWithExtras: (ParsedSong, List<MeasureAnnotationEntity>, List<MeasureGridEntity>) -> Unit = { s, _, _ -> onSaveFullSong(s) },
-    onExportPdf: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
-    onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
-) {
-    val view = LocalView.current
-    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+private data class FlatBeatCell(
+    val chord: ChordSymbol? = null,
+    val barStart: Boolean = false,
+    val rhythmItems: List<ShiftedRhythmItem> = emptyList(),
+    val repeatStart: Boolean = false,
+    val doubleBarStart: Boolean = false,
+    val rehearsalMark: String? = null,
+    val hasSegno: Boolean = false,
+    val hasCoda: Boolean = false,
+    val hasFermata: Boolean = false,
+    val endingNumber: String? = null,
+    val endingRole: EndingSpanRole = EndingSpanRole.NONE,
+    val staffText: String? = null,
+    val timeSig: Pair<Int, Int>? = null,
+    val repeatMode: MeasureRepeatMode = MeasureRepeatMode.NONE,
+    val repeatEnd: Boolean = false,
+    val doubleBarEnd: Boolean = false,
+    val finalBarEnd: Boolean = false,
+    val bottomText: String? = null,
+    val repeatCountText: String? = null
+)
 
-    val context = LocalContext.current
-    val chordTypeface = remember { ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT }
-    val bravuraTypeface = remember { ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT }
+object ChartEditorOps {
 
-    var editableSong by remember(song) { mutableStateOf(song) }
-    var editableAnns by remember(song.title, annotations) { mutableStateOf(annotations) }
-    var editableGrids by remember(song.title, measureGrids) { mutableStateOf(measureGrids) }
-    var preEditSnapshot by remember(song.title) { mutableStateOf(EditorSnapshot(song, annotations, measureGrids)) }
-    val undoStack = remember(song.title) { mutableStateListOf<EditorSnapshot>() }
+    private val bareSusRegex = Regex("sus(?![24])")
 
-    var transposeSemitones by remember(song.title, initialTransposeSemitones) { mutableIntStateOf(initialTransposeSemitones) }
-    var activeFifths by remember(song.title, initialTargetFifths) { mutableIntStateOf(initialTargetFifths ?: song.originalFifths) }
+    fun parseTypedChord(rawInput: String): ChordSymbol? {
+        val cleaned = rawInput.trim()
+        if (cleaned.isEmpty() || cleaned.equals("N.C.", true) || cleaned.equals("NC", true) || cleaned.equals("x", true)) return null
+        if (cleaned == "/") return ChordSymbol("/", 0, "")
 
-    var showControlsBar by remember { mutableStateOf(false) }
-    var showTransposeSheet by remember { mutableStateOf(false) }
-    var showExportSheet by remember { mutableStateOf(false) }
-    var showMetronomeSheet by remember { mutableStateOf(false) }
-    var showMetadataDialog by remember { mutableStateOf(false) }
-    var isEditMode by remember { mutableStateOf(false) }
-    var isHandwritingMode by remember { mutableStateOf(false) }
+        val parts = cleaned.split("/", limit = 2)
+        val main = parts[0].trim()
+        val bassPart = parts.getOrNull(1)?.trim()
 
-    var editorCursor by remember(song.title) { mutableStateOf(EditorCursor(0, 0)) }
-    var editorTabMode by remember { mutableStateOf(EditorTabMode.CHORDS) }
-    var awaitingBass by remember { mutableStateOf(false) }
-    var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
+        val rm = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?)(.*)$").find(main) ?: return null
+        val rootStep = rm.groupValues[1].uppercase()
+        val rootAlter = when (rm.groupValues[2]) {
+            "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#", "♯" -> 1; "b", "♭" -> -1; else -> 0
+        }
+        val qual = normalizeTypedQuality(rm.groupValues[3].trim())
 
-    fun enterEditMode() {
-        preEditSnapshot = EditorSnapshot(editableSong, editableAnns, editableGrids)
-        undoStack.clear()
-        showControlsBar = false
-        isHandwritingMode = false
-        isEditMode = true
-    }
-
-    fun discardAndExitEdit() {
-        editableSong = preEditSnapshot.song
-        editableAnns = preEditSnapshot.annotations
-        editableGrids = preEditSnapshot.grids
-        onSaveFullSongWithExtras(preEditSnapshot.song, preEditSnapshot.annotations, preEditSnapshot.grids)
-        undoStack.clear()
-        awaitingBass = false
-        isHandwritingMode = false
-        isEditMode = false
-    }
-
-    fun applySongEdit(nextSong: ParsedSong) {
-        if (nextSong == editableSong) return
-        if (undoStack.size >= 40) undoStack.removeAt(0)
-        undoStack.add(EditorSnapshot(editableSong, editableAnns, editableGrids))
-        editableSong = nextSong
-        onSaveFullSong(nextSong)
-    }
-
-    fun applyFullEdit(nextSong: ParsedSong, nextAnns: List<MeasureAnnotationEntity>, nextGrids: List<MeasureGridEntity>) {
-        if (undoStack.size >= 40) undoStack.removeAt(0)
-        undoStack.add(EditorSnapshot(editableSong, editableAnns, editableGrids))
-        editableSong = nextSong
-        editableAnns = nextAnns
-        editableGrids = nextGrids
-        onSaveFullSongWithExtras(nextSong, nextAnns, nextGrids)
-    }
-
-    fun undoEdit() {
-        if (undoStack.isEmpty()) return
-        val prev = undoStack.removeAt(undoStack.lastIndex)
-        editableSong = prev.song
-        editableAnns = prev.annotations
-        editableGrids = prev.grids
-        onSaveFullSongWithExtras(prev.song, prev.annotations, prev.grids)
-    }
-
-    var metPlaying by remember { mutableStateOf(false) }
-    val metBpmState = remember(song.title) { mutableIntStateOf((editableSong.tempo ?: 120).coerceIn(30, 280)) }
-    val metBeatsState = remember(song.title) {
-        mutableIntStateOf(defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType).coerceIn(1, 7))
-    }
-    var metCurrentBeat by remember { mutableIntStateOf(0) }
-
-    MetronomeAudioEffect(isPlaying = metPlaying, bpmState = metBpmState, beatsState = metBeatsState) { beat ->
-        metCurrentBeat = beat
-    }
-
-    val isDark = settings.theme == ReadingTheme.DARK_STAGE
-    val chartBg = if (isDark) Color(0xFF000000) else Color(0xFFF6F1E7)
-    val chartInk = if (isDark) Color(0xFFF3F3F5) else Color(0xFF23201B)
-    val chartMuted = if (isDark) Color(0xFFA8A8B2) else Color(0xFF6B655B)
-    val signColor = if (isDark) Color(0xFFFFD54F) else Color(0xFFC62828)
-    val toolBarOrange = Color(0xFFE66000)
-
-    val effectiveShift = transposeSemitones + settings.instrument.semitones
-    val effectiveFifths = applyInstrumentFifths(activeFifths, settings.instrument)
-
-    val keyList = if (editableSong.isMinor) MinorKeys else MajorKeys
-    val originalKey = remember(editableSong.originalFifths, editableSong.isMinor) {
-        keyList.minByOrNull { abs(it.fifths - editableSong.originalFifths) } ?: keyList.first()
-    }
-    val displayOriginalKey = remember(originalKey, settings.instrument, editableSong.isMinor) {
-        val semi = ((originalKey.semitoneFromC + settings.instrument.semitones) % 12 + 12) % 12
-        val f = applyInstrumentFifths(originalKey.fifths, settings.instrument)
-        keyList.firstOrNull { it.semitoneFromC == semi && it.fifths == f }
-            ?: keyList.firstOrNull { it.semitoneFromC == semi } ?: originalKey
-    }
-    val currentKeyLabel = remember(effectiveFifths, effectiveShift, editableSong.isMinor) {
-        val targetSemi = ((originalKey.semitoneFromC + effectiveShift) % 12 + 12) % 12
-        keyList.firstOrNull { it.semitoneFromC == targetSemi && it.fifths == effectiveFifths }?.label
-            ?: keyList.firstOrNull { it.semitoneFromC == targetSemi }?.label ?: originalKey.label
-    }
-
-    val defBarCells = if (editableSong.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(editableSong.beatsPerMeasure, editableSong.beatType)
-    val annotationsByMeasure = remember(editableAnns) { editableAnns.groupBy { it.measureNumber } }
-    val gridsByMeasure = remember(editableGrids) { editableGrids.associate { it.measureNumber to it.slotCount } }
-    val measureRows = remember(editableSong.measures, editableSong.barsPerLine, defBarCells) {
-        buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine, defBarCells)
-    }
-    val activeMeasureTs = ChartEditorOps.timeSigAt(editableSong, editorCursor.measureIndex)
-    val activeMeasureNum = editableSong.measures.getOrNull(editorCursor.measureIndex)?.number ?: 1
-    val activeRhythmSlots = gridsByMeasure[activeMeasureNum]
-        ?: defaultBeatsPerMeasure(activeMeasureTs.first, activeMeasureTs.second).coerceIn(2, 12)
-
-    Column(
-        modifier = Modifier.fillMaxSize().background(chartBg)
-            .pointerInput(isEditMode) { detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar }) }
-    ) {
-        if (isEditMode) {
-            Surface(color = toolBarOrange, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Edit, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isHandwritingMode) "Escritura manuscrita" else "Editando", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { discardAndExitEdit() }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Close, "Descartar cambios", tint = Color.White)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = { isEditMode = false; isHandwritingMode = false; awaitingBass = false }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Check, "Guardar y salir", tint = Color(0xFFFFEE58))
-                    }
+        var bassStep: String? = null
+        var bassAlter = 0
+        if (!bassPart.isNullOrBlank()) {
+            val bm = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?)$").find(bassPart)
+            if (bm != null) {
+                bassStep = bm.groupValues[1].uppercase()
+                bassAlter = when (bm.groupValues[2]) {
+                    "##", "𝄪" -> 2; "bb", "𝄫" -> -2; "#", "♯" -> 1; "b", "♭" -> -1; else -> 0
                 }
             }
         }
+        return ChordSymbol(rootStep, rootAlter, qual, bassStep, bassAlter)
+    }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize()
-                    .then(if (isEditMode) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
-                    .padding(horizontal = 3.dp, vertical = 2.dp)
-            ) {
-                val isLandscape = maxWidth > maxHeight
-                val rowCount = measureRows.size.coerceAtLeast(1)
-                val targetVisibleRows = if (isLandscape && !isEditMode) ((rowCount + 1) / 2).coerceIn(3, 6) else rowCount
-                val hasMetaRow = isEditMode || editableSong.style.isNotBlank() || editableSong.tempo != null || editableSong.composer.isNotBlank()
-                val headerEstDp = if (hasMetaRow) 44.dp else 26.dp
+    private fun normalizeTypedQuality(raw: String): String {
+        if (raw.isEmpty()) return ""
+        var q = raw.replace("♯", "#").replace("♭", "b").replace("°", "o").replace("º", "o").replace("^", "Δ")
+        q = when {
+            q == "maj7" || q == "Maj7" || q == "M7" || q == "Δ7" -> "Δ"
+            q.startsWith("maj") -> "Δ" + q.removePrefix("maj")
+            q.startsWith("Maj") -> "Δ" + q.removePrefix("Maj")
+            q.startsWith("MAJ", true) -> "Δ" + q.substring(3)
+            q.startsWith("M9") || q.startsWith("M13") -> "Δ" + q.substring(1)
+            q == "M" -> "Δ"
+            q.equals("m7b5", true) || q.equals("m7-5", true) -> "ø7"
+            q.equals("dim7", true) -> "o7"
+            q.equals("dim", true) -> "o"
+            q.equals("mmaj7", true) || q.equals("mM7", false) || q == "-Δ7" -> "-Δ"
+            q.startsWith("mmaj", true) -> "-Δ" + q.substring(4)
+            q.startsWith("mM") -> "-Δ" + q.substring(2)
+            q.startsWith("m") -> "-" + q.substring(1)
+            else -> q
+        }
+        return q.replace("h", "ø").replace(bareSusRegex, "sus4")
+    }
 
-                val rowHasTopList = measureRows.map { row -> row.any { (_, m) -> m.rehearsalMark != null || m.hasSegno || m.hasCoda || m.hasFermata || !m.staffText.isNullOrBlank() } }
-                val rowHasAnnList = measureRows.map { row -> isEditMode || row.any { (_, m) -> annotationsByMeasure[m.number].orEmpty().isNotEmpty() } }
-                val rowHasBotList = measureRows.map { row -> row.any { (_, m) -> !m.repeatCountText.isNullOrBlank() || !m.bottomText.isNullOrBlank() } }
+    fun slotsForMeasure(song: ParsedSong, measureIndex: Int): Int {
+        val m = song.measures.getOrNull(measureIndex)
+        if (m?.customCellCount != null) return m.customCellCount.coerceIn(1, 16)
+        if (song.barsPerLine >= 8) return 2
+        val (beats, beatType) = timeSigAt(song, measureIndex)
+        return defaultBeatsPerMeasure(beats, beatType)
+    }
 
-                val topBandCount = measureRows.indices.count { rowHasTopList[it] || rowHasAnnList[it] }
-                val botCount = rowHasBotList.count { it }
-                val compactFixedDp = headerEstDp + (topBandCount * 17 + (rowCount - topBandCount) * 4).dp + (botCount * 17 + (rowCount - botCount) * 2).dp + ((rowCount - 1) * 2).dp + 6.dp
-                val useRoomy = !isEditMode && (isLandscape || ((maxHeight - compactFixedDp) / rowCount) > 54.dp)
+    fun timeSigAt(song: ParsedSong, measureIndex: Int): Pair<Int, Int> {
+        var ts = song.beatsPerMeasure to song.beatType
+        for (i in 0..measureIndex.coerceAtMost(song.measures.lastIndex)) {
+            song.measures[i].timeSignatureChange?.let { ts = it }
+        }
+        return ts
+    }
 
-                val topBandDp = if (useRoomy) 20.dp else 17.dp
-                val plainTopDp = if (useRoomy) 6.dp else 4.dp
-                val bottomBandDp = if (useRoomy) 20.dp else 17.dp
-                val plainBottomDp = if (useRoomy) 3.dp else 2.dp
-                val rowGapDp = if (useRoomy) 6.dp else 2.dp
+    fun chordAt(m: ParsedMeasure, beatSlot: Int): TimedChord? =
+        m.chords.find { (it.beatPosition - 1f).roundToInt().coerceAtLeast(0) == beatSlot }
 
-                val barHeightDp = if (isLandscape && !isEditMode) {
-                    val visFixed = headerEstDp + (topBandDp * minOf(topBandCount, targetVisibleRows)) + (plainTopDp * (targetVisibleRows - minOf(topBandCount, targetVisibleRows)).coerceAtLeast(0)) + (rowGapDp * (targetVisibleRows - 1)) + 8.dp
-                    ((maxHeight - visFixed) / targetVisibleRows).coerceIn(48.dp, 68.dp)
-                } else {
-                    val finalFixedDp = headerEstDp + topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
-                    ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
-                }
-                val minColsPerRow = maxOf(4, editableSong.barsPerLine)
-                val rowTargetUnits = minColsPerRow * defBarCells
+    fun withChordAt(song: ParsedSong, cursor: EditorCursor, newChord: ChordSymbol?): ParsedSong {
+        val list = song.measures.toMutableList()
+        val m = list.getOrNull(cursor.measureIndex) ?: return song
+        val beatPos = cursor.beatSlot + 1f
+        val filtered = m.chords.filterNot { (it.beatPosition - 1f).roundToInt().coerceAtLeast(0) == cursor.beatSlot }.toMutableList()
+        if (newChord != null) filtered.add(TimedChord(beatPos, newChord))
+        filtered.sortBy { it.beatPosition }
+        list[cursor.measureIndex] = m.copy(chords = filtered, repeatMode = MeasureRepeatMode.NONE)
+        return song.copy(measures = list)
+    }
 
-                LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(rowGapDp)) {
-                    item {
-                        val headerMod = if (isEditMode) {
-                            Modifier.fillMaxWidth().height(headerEstDp)
-                                .border(1.dp, toolBarOrange.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                                .clickable { showMetadataDialog = true }.padding(horizontal = 6.dp)
-                        } else {
-                            Modifier.fillMaxWidth().height(headerEstDp).padding(horizontal = 6.dp)
-                        }
-                        Column(modifier = headerMod, verticalArrangement = Arrangement.Center) {
-                            Text(
-                                text = editableSong.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-                                color = chartInk, fontFamily = HandwrittenChordFont, fontSize = 20.sp, lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            if (hasMetaRow) {
-                                Row(modifier = Modifier.fillMaxWidth().height(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                        drawIntoCanvas { canvas ->
-                                            val lbl = editableSong.style.ifBlank { if (isEditMode) "Estilo" else "" }
-                                            ChordRenderer.drawTempoMark(
-                                                canvas.nativeCanvas, lbl, editableSong.tempo, editableSong.tempoBeatUnit, editableSong.tempoBeatDot,
-                                                0f, size.height * 0.78f, 13.5.sp.toPx(), chordTypeface, bravuraTypeface, chartMuted.toArgb()
-                                            )
-                                        }
-                                    }
-                                    if (editableSong.composer.isNotBlank() || isEditMode) {
-                                        Text(
-                                            editableSong.composer.ifBlank { "Autor" }, color = chartMuted, fontFamily = HandwrittenChordFont,
-                                            fontSize = 14.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+    fun inputNote(song: ParsedSong, cursor: EditorCursor, step: String, awaitingBass: Boolean): Pair<ParsedSong, Boolean> {
+        val m = song.measures.getOrNull(cursor.measureIndex) ?: return song to false
+        val existing = chordAt(m, cursor.beatSlot)?.chord
+        if (awaitingBass && existing != null && existing.rootStep != "/") {
+            return withChordAt(song, cursor, existing.copy(bassStep = step, bassAlter = 0)) to false
+        }
+        return withChordAt(song, cursor, ChordSymbol(rootStep = step, rootAlter = 0, qualityText = "")) to false
+    }
 
-                    itemsIndexed(measureRows) { rowIndex, rowPairs ->
-                        val rowHasTop = rowHasTopList[rowIndex]
-                        val rowHasAnnotations = rowHasAnnList[rowIndex]
-                        val rowHasBottom = rowHasBotList[rowIndex]
-                        val gutterTimeSig = rowPairs.firstOrNull()?.second?.timeSignatureChange
-                            ?: if (rowIndex == 0) (editableSong.beatsPerMeasure to editableSong.beatType) else null
-                        val hasCustomWeights = rowPairs.any { (_, m) -> m.customCellCount != null }
-                        val rowUsedUnits = rowPairs.sumOf { (_, m) -> m.customCellCount ?: defBarCells }
-                        val topBarOffsetDp = if (rowHasTop || rowHasAnnotations) topBandDp else plainTopDp
-                        val bottomPadDp = if (rowHasBottom) bottomBandDp else plainBottomDp
+    fun setAccidental(song: ParsedSong, cursor: EditorCursor, alter: Int, editingBass: Boolean, toggleIfSame: Boolean = true): ParsedSong {
+        val m = song.measures.getOrNull(cursor.measureIndex) ?: return song
+        val existing = chordAt(m, cursor.beatSlot)?.chord ?: return song
+        val updated = if (editingBass && existing.bassStep != null) {
+            val next = if (toggleIfSame && existing.bassAlter == alter) 0 else alter
+            existing.copy(bassAlter = next)
+        } else {
+            val next = if (toggleIfSame && existing.rootAlter == alter) 0 else alter
+            existing.copy(rootAlter = next)
+        }
+        return withChordAt(song, cursor, updated)
+    }
 
-                        Row(modifier = Modifier.fillMaxWidth().height(topBarOffsetDp + barHeightDp + bottomPadDp)) {
-                            Canvas(modifier = Modifier.width(20.dp).fillMaxHeight()) {
-                                if (gutterTimeSig != null) {
-                                    drawIntoCanvas { canvas ->
-                                        ChordRenderer.drawTimeSignature(
-                                            canvas.nativeCanvas, gutterTimeSig.first, gutterTimeSig.second,
-                                            (size.width - 2.dp.toPx()) / 2f, topBarOffsetDp.toPx(), size.height - bottomPadDp.toPx(),
-                                            chordTypeface, chartInk.toArgb(), size.width - 4.dp.toPx()
-                                        )
-                                    }
-                                }
-                            }
-                            rowPairs.forEachIndexed { col, (globalIdx, measure) ->
-                                val prevM = rowPairs.getOrNull(col - 1)?.second
-                                val nextM = rowPairs.getOrNull(col + 1)?.second
-                                val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
-                                val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
-                                val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
-                                val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
-                                val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
-                                MeasureCell(
-                                    measure = measure, isFirstColumn = (col == 0), isLastColumn = (col == rowPairs.lastIndex),
-                                    prevHasRepeatEnd = (prevM?.repeatEnd == true), hideTimeSigInside = true,
-                                    nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart),
-                                    nextTimeSig = nextM?.timeSignatureChange,
-                                    slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
-                                    editBeatSlots = beatCount, selectedBeatSlot = selSlot,
-                                    reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
-                                    barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
-                                    transposeSemitones = effectiveShift, targetFifths = effectiveFifths, sourceFifths = editableSong.originalFifths,
-                                    annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
-                                    chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
-                                    chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
-                                    onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM; isHandwritingMode = false },
-                                    onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editorTabMode = EditorTabMode.CHORDS },
-                                    modifier = Modifier.weight(cellWeight)
-                                )
-                            }
-                            if (hasCustomWeights) {
-                                val remUnits = (rowTargetUnits - rowUsedUnits).coerceAtLeast(0)
-                                if (remUnits > 0) Spacer(modifier = Modifier.weight(remUnits.toFloat()))
-                            } else {
-                                val remCols = (minColsPerRow - rowPairs.size).coerceAtLeast(0)
-                                repeat(remCols) { Spacer(modifier = Modifier.weight(1f)) }
-                            }
-                        }
-                    }
-                }
+    fun setQuality(song: ParsedSong, cursor: EditorCursor, quality: String): ParsedSong {
+        val m = song.measures.getOrNull(cursor.measureIndex) ?: return song
+        val existing = chordAt(m, cursor.beatSlot)?.chord ?: return song
+        return withChordAt(song, cursor, existing.copy(qualityText = quality.replace(bareSusRegex, "sus4")))
+    }
+
+    fun toggleSimpleQuality(song: ParsedSong, cursor: EditorCursor, token: String): ParsedSong {
+        val m = song.measures.getOrNull(cursor.measureIndex) ?: return song
+        val existing = chordAt(m, cursor.beatSlot)?.chord ?: return song
+        val nextQ = if (existing.qualityText == token) "" else token
+        return withChordAt(song, cursor, existing.copy(qualityText = nextQ))
+    }
+
+    fun handleSlashKey(song: ParsedSong, cursor: EditorCursor, awaitingBass: Boolean): Pair<ParsedSong, Boolean> {
+        val m = song.measures.getOrNull(cursor.measureIndex) ?: return song to false
+        val existing = chordAt(m, cursor.beatSlot)?.chord
+        return when {
+            existing == null -> withChordAt(song, cursor, ChordSymbol("/", 0, "")) to false
+            existing.rootStep == "/" -> withChordAt(song, cursor, null) to false
+            awaitingBass -> withChordAt(song, cursor, existing.copy(bassStep = null, bassAlter = 0)) to false
+            else -> song to true
+        }
+    }
+
+    private fun flattenFull(
+        song: ParsedSong,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): Pair<MutableList<FlatBeatCell>, IntArray> {
+        val annByM = annotations.groupBy { it.measureNumber }
+        val gridByM = grids.associate { it.measureNumber to it.slotCount }
+        val cells = mutableListOf<FlatBeatCell>()
+        val offsets = IntArray(song.measures.size)
+
+        song.measures.forEachIndexed { idx, m ->
+            offsets[idx] = cells.size
+            val cnt = slotsForMeasure(song, idx)
+            val mTs = timeSigAt(song, idx)
+            val mGrid = gridByM[m.number] ?: defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
+            val rhythmByCell = MutableList<MutableList<ShiftedRhythmItem>>(cnt) { mutableListOf() }
+
+            annByM[m.number].orEmpty().forEach { ann ->
+                val fracBeat = (ann.slotIndex.toFloat() / mGrid.coerceAtLeast(1)) * cnt
+                val cellIdx = floor(fracBeat).toInt().coerceIn(0, cnt - 1)
+                val subFrac = (fracBeat - cellIdx).coerceIn(0f, 0.999f)
+                rhythmByCell[cellIdx].add(ShiftedRhythmItem(subFrac, mGrid, ann))
             }
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showControlsBar && !isEditMode,
-                enter = fadeIn(), exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                Surface(color = toolBarOrange, contentColor = Color.White, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White) }
-                        Text(editableSong.title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = { showTransposeSheet = true }) {
-                            TransposeSharpFlatIcon(bravuraTypeface = bravuraTypeface, color = Color.White)
-                        }
-                        IconButton(onClick = { showMetronomeSheet = true }) {
-                            MetronomeIcon(color = if (metPlaying) Color(0xFFFFEE58) else Color.White)
-                        }
-                        IconButton(onClick = { enterEditMode() }) {
-                            Icon(Icons.Default.Edit, "Modo edición", tint = Color.White)
-                        }
-                        IconButton(onClick = { showExportSheet = true }) {
-                            Icon(Icons.Default.Share, "Exportar", tint = Color.White)
-                        }
-                    }
-                }
+            for (s in 0 until cnt) {
+                cells.add(
+                    FlatBeatCell(
+                        chord = chordAt(m, s)?.chord,
+                        barStart = (s == 0 && idx > 0),
+                        rhythmItems = rhythmByCell[s],
+                        repeatStart = if (s == 0) m.repeatStart else false,
+                        doubleBarStart = if (s == 0) m.doubleBarStart else false,
+                        rehearsalMark = if (s == 0) m.rehearsalMark else null,
+                        hasSegno = if (s == 0) m.hasSegno else false,
+                        hasCoda = if (s == 0) m.hasCoda else false,
+                        hasFermata = if (s == 0) m.hasFermata else false,
+                        endingNumber = if (s == 0) m.endingNumber else null,
+                        endingRole = if (s == 0) m.endingRole else EndingSpanRole.NONE,
+                        staffText = if (s == 0) m.staffText else null,
+                        timeSig = if (s == 0) m.timeSignatureChange else null,
+                        repeatMode = if (s == 0) m.repeatMode else MeasureRepeatMode.NONE,
+                        repeatEnd = if (s == cnt - 1) m.repeatEnd else false,
+                        doubleBarEnd = if (s == cnt - 1) m.doubleBarEnd else false,
+                        finalBarEnd = if (s == cnt - 1) m.finalBarEnd else false,
+                        bottomText = if (s == cnt - 1) m.bottomText else null,
+                        repeatCountText = if (s == cnt - 1) m.repeatCountText else null
+                    )
+                )
+            }
+        }
+        return cells to offsets
+    }
+
+    private fun rebuildPreservingBarlines(
+        song: ParsedSong,
+        flatCells: MutableList<FlatBeatCell>,
+        targetGlobalCursor: Int
+    ): FullShiftResult {
+        if (flatCells.isEmpty()) return FullShiftResult(song, EditorCursor(0, 0), emptyList(), emptyList())
+        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
+        val defSlotsPerBar = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
+        val rowTargetCells = (barsPerLine * defSlotsPerBar).coerceAtLeast(4)
+
+        val rem = flatCells.size % rowTargetCells
+        if (rem != 0) {
+            val padCount = rowTargetCells - rem
+            val startIdx = flatCells.size
+            for (k in 0 until padCount) {
+                val pos = startIdx + k
+                flatCells.add(FlatBeatCell(barStart = (pos % defSlotsPerBar == 0)))
             }
         }
 
-        if (isEditMode && isHandwritingMode) {
-            HandwritingChordPad(
-                cursor = editorCursor,
-                canUndo = undoStack.isNotEmpty(),
-                onExitHandwriting = { isHandwritingMode = false },
-                onUndo = { undoEdit() },
-                onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta) },
-                onCommitChord = { sym -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, sym)) },
-                onSetTensionDirectly = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
-                modifier = Modifier.fillMaxHeight(0.46f)
-            )
-        } else if (isEditMode) {
-            EditorKeyboard(
-                song = editableSong, cursor = editorCursor, tabMode = editorTabMode,
-                awaitingBass = awaitingBass, canUndo = undoStack.isNotEmpty(),
-                bravuraTypeface = bravuraTypeface,
-                rhythmSlotCount = activeRhythmSlots,
-                rhythmSelectedSlot = rhythmSelectedSlot.coerceIn(0, (activeRhythmSlots - 1).coerceAtLeast(0)),
-                rhythmAnnotations = annotationsByMeasure[activeMeasureNum].orEmpty(),
-                onChangeTabMode = { editorTabMode = it },
-                onOpenHandwriting = { isHandwritingMode = true },
-                onSelectNote = { step ->
-                    val (updated, stillAwaiting) = ChartEditorOps.inputNote(editableSong, editorCursor, step, awaitingBass)
-                    applySongEdit(updated); awaitingBass = stillAwaiting
-                },
-                onSetAccidental = { alter, toggle -> applySongEdit(ChartEditorOps.setAccidental(editableSong, editorCursor, alter, awaitingBass, toggle)) },
-                onToggleSimpleQuality = { tok -> applySongEdit(ChartEditorOps.toggleSimpleQuality(editableSong, editorCursor, tok)) },
-                onSetQuality = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
-                onTypeChord = { raw -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, ChartEditorOps.parseTypedChord(raw))); awaitingBass = false },
-                onSlash = {
-                    val (updated, nextAwait) = ChartEditorOps.handleSlashKey(editableSong, editorCursor, awaitingBass)
-                    applySongEdit(updated); awaitingBass = nextAwait
-                },
-                onClearChord = { applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, null)); awaitingBass = false },
-                onUndo = { undoEdit() },
-                onDeleteAndShiftLeft = {
-                    val res = ChartEditorOps.deleteCellAndShiftLeftFull(editableSong, editorCursor, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
-                },
-                onInsertSpace = {
-                    val res = ChartEditorOps.insertSpaceAndShiftRightFull(editableSong, editorCursor, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
-                },
-                onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta); awaitingBass = false },
-                onSetRepeatMode = { mode -> applySongEdit(ChartEditorOps.setRepeatMode(editableSong, editorCursor.measureIndex, mode)) },
-                onAddMeasure = {
-                    val res = ChartEditorOps.addMeasureBeforeFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
-                },
-                onRemoveMeasure = {
-                    if (editableSong.measures.size > 1) {
-                        val res = ChartEditorOps.removeMeasureFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
-                        applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
+        val newMeasures = mutableListOf<ParsedMeasure>()
+        val newAnnotations = mutableListOf<MeasureAnnotationEntity>()
+        val newGrids = mutableListOf<MeasureGridEntity>()
+
+        var curStart = 0
+        var outMeasureIdx = 0
+        var outBeatSlot = 0
+
+        fun flushMeasure(fromIdx: Int, toIdxExclusive: Int) {
+            val sub = flatCells.subList(fromIdx, toIdxExclusive)
+            val cnt = sub.size
+            val mIdx = newMeasures.size
+            val mNum = mIdx + 1
+            val startsNewSys = fromIdx > 0 && (fromIdx / rowTargetCells) != ((fromIdx - 1) / rowTargetCells)
+
+            if (targetGlobalCursor in fromIdx until toIdxExclusive) {
+                outMeasureIdx = mIdx
+                outBeatSlot = targetGlobalCursor - fromIdx
+            }
+
+            val chords = mutableListOf<TimedChord>()
+            var repStart = false; var dblStart = false; var rehearsal: String? = null
+            var hasSegno = false; var hasCoda = false; var hasFermata = false
+            var endingNum: String? = null; var endingRole = EndingSpanRole.NONE
+            var staffTxt: String? = null; var timeSig: Pair<Int, Int>? = null
+            var repMode = MeasureRepeatMode.NONE
+            var repEnd = false; var dblEnd = false; var finEnd = false
+            var botTxt: String? = null; var repCountTxt: String? = null
+            val measureRhythms = mutableListOf<Pair<Int, ShiftedRhythmItem>>()
+
+            sub.forEachIndexed { s, cell ->
+                cell.chord?.let { chords.add(TimedChord(s + 1f, it)) }
+                cell.rhythmItems.forEach { measureRhythms.add(s to it) }
+                if (cell.repeatStart) repStart = true
+                if (cell.doubleBarStart) dblStart = true
+                if (rehearsal == null && cell.rehearsalMark != null) rehearsal = cell.rehearsalMark
+                if (cell.hasSegno) hasSegno = true
+                if (cell.hasCoda) hasCoda = true
+                if (cell.hasFermata) hasFermata = true
+                if (endingNum == null && cell.endingNumber != null) { endingNum = cell.endingNumber; endingRole = cell.endingRole }
+                if (staffTxt == null && !cell.staffText.isNullOrBlank()) staffTxt = cell.staffText
+                if (timeSig == null && cell.timeSig != null) timeSig = cell.timeSig
+                if (repMode == MeasureRepeatMode.NONE && cell.repeatMode != MeasureRepeatMode.NONE) repMode = cell.repeatMode
+                if (cell.repeatEnd) repEnd = true
+                if (cell.doubleBarEnd) dblEnd = true
+                if (cell.finalBarEnd) finEnd = true
+                if (!cell.bottomText.isNullOrBlank()) botTxt = cell.bottomText
+                if (!cell.repeatCountText.isNullOrBlank()) repCountTxt = cell.repeatCountText
+            }
+
+            if (measureRhythms.isNotEmpty()) {
+                val maxOrigGrid = measureRhythms.maxOf { it.second.origGrid }
+                val targetGrid = maxOf(cnt, maxOrigGrid).coerceIn(2, 12)
+                val songId = measureRhythms.first().second.ann.songId
+                newGrids.add(MeasureGridEntity(songId = songId, measureNumber = mNum, slotCount = targetGrid))
+                val usedSlots = mutableSetOf<Int>()
+                measureRhythms.forEach { (beatIdx, item) ->
+                    val slotIdx = (((beatIdx + item.subFrac) / cnt.toFloat()) * targetGrid).roundToInt().coerceIn(0, targetGrid - 1)
+                    if (usedSlots.add(slotIdx)) {
+                        newAnnotations.add(item.ann.copy(id = 0, measureNumber = mNum, slotIndex = slotIdx))
                     }
-                },
-                onSetTimeSignature = { num, den -> applySongEdit(ChartEditorOps.setTimeSignature(editableSong, editorCursor.measureIndex, num, den)) },
-                onToggleSegno = {
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(hasSegno = !m.hasSegno); applySongEdit(editableSong.copy(measures = list))
-                },
-                onToggleCoda = {
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(hasCoda = !m.hasCoda); applySongEdit(editableSong.copy(measures = list))
-                },
-                onToggleFermata = {
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(hasFermata = !m.hasFermata); applySongEdit(editableSong.copy(measures = list))
-                },
-                onToggleFine = {
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(bottomText = if (m.bottomText.equals("Fine", true)) null else "Fine")
-                    applySongEdit(editableSong.copy(measures = list))
-                },
-                onSetRehearsal = { sec ->
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(rehearsalMark = sec); applySongEdit(editableSong.copy(measures = list))
-                },
-                onSetEnding = { num -> applySongEdit(ChartEditorOps.setEnding(editableSong, editorCursor.measureIndex, num)) },
-                onSetLeftBar = { repS, dblS ->
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(repeatStart = repS, doubleBarStart = dblS); applySongEdit(editableSong.copy(measures = list))
-                },
-                onSetRightBar = { repE, dblE, finE ->
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(repeatEnd = repE, doubleBarEnd = dblE, finalBarEnd = finE); applySongEdit(editableSong.copy(measures = list))
-                },
-                onSetMeasureText = { isBottom, text ->
-                    val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = if (isBottom) m.copy(bottomText = text) else m.copy(staffText = text)
-                    applySongEdit(editableSong.copy(measures = list))
-                },
-                onSelectRhythmSlot = { rhythmSelectedSlot = it },
-                onMoveRhythmSlot = { delta ->
-                    var mIdx = editorCursor.measureIndex.coerceIn(0, editableSong.measures.lastIndex)
-                    var sIdx = rhythmSelectedSlot + delta
-                    fun slotsIn(i: Int): Int {
-                        val m = editableSong.measures[i]
-                        val ts = ChartEditorOps.timeSigAt(editableSong, i)
-                        return gridsByMeasure[m.number] ?: defaultBeatsPerMeasure(ts.first, ts.second).coerceIn(2, 12)
-                    }
-                    while (sIdx < 0 && mIdx > 0) { mIdx--; sIdx += slotsIn(mIdx) }
-                    while (sIdx >= slotsIn(mIdx) && mIdx < editableSong.measures.lastIndex) { sIdx -= slotsIn(mIdx); mIdx++ }
-                    editorCursor = EditorCursor(mIdx, 0)
-                    rhythmSelectedSlot = sIdx.coerceIn(0, (slotsIn(mIdx) - 1).coerceAtLeast(0))
-                },
-                onChangeRhythmSubdivision = { cnt -> onChangeMeasureSlots(activeMeasureNum, cnt); if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1 },
-                onSetRhythmSymbol = { sIdx, sym, dot, tie -> onSaveAnnotation(activeMeasureNum, sIdx, sym, dot, tie) },
-                onDeleteRhythmSlot = { sIdx -> onDeleteAnnotation(activeMeasureNum, sIdx) },
-                onDone = { isEditMode = false; awaitingBass = false }
+                }
+            }
+
+            newMeasures.add(
+                ParsedMeasure(
+                    number = mNum,
+                    chords = chords,
+                    rehearsalMark = rehearsal,
+                    hasSegno = hasSegno,
+                    hasCoda = hasCoda,
+                    hasFermata = hasFermata,
+                    bottomText = botTxt,
+                    repeatCountText = repCountTxt,
+                    staffText = staffTxt,
+                    repeatMode = if (chords.isNotEmpty() && repMode != MeasureRepeatMode.NONE) MeasureRepeatMode.NONE else repMode,
+                    startsNewLine = startsNewSys,
+                    repeatStart = repStart,
+                    repeatEnd = repEnd,
+                    doubleBarStart = dblStart,
+                    doubleBarEnd = dblEnd,
+                    finalBarEnd = finEnd,
+                    endingNumber = endingNum,
+                    endingRole = endingRole,
+                    timeSignatureChange = timeSig,
+                    customCellCount = if (cnt == defSlotsPerBar) null else cnt
+                )
             )
         }
-    }
 
-    if (showMetronomeSheet) {
-        MetronomeSheet(
-            isPlaying = metPlaying, bpm = metBpmState.intValue, beatsPerCycle = metBeatsState.intValue, currentBeat = metCurrentBeat,
-            onTogglePlay = { metPlaying = !metPlaying }, onChangeBpm = { metBpmState.intValue = it }, onChangeBeats = { metBeatsState.intValue = it },
-            onDismiss = { showMetronomeSheet = false }
-        )
-    }
-
-    if (showMetadataDialog) {
-        SongMetadataDialog(
-            initialTitle = editableSong.title, initialComposer = editableSong.composer, initialStyle = editableSong.style,
-            initialTempo = editableSong.tempo, initialBeatUnit = editableSong.tempoBeatUnit, initialBeatDot = editableSong.tempoBeatDot,
-            onDismiss = { showMetadataDialog = false },
-            onSave = { t, c, s, bpm, unit, dot ->
-                showMetadataDialog = false
-                val updated = editableSong.copy(title = t, composer = c, style = s, tempo = bpm, tempoBeatUnit = unit, tempoBeatDot = dot)
-                applySongEdit(updated)
-                onSaveMetadata(t, c, s, bpm, unit, dot)
-            }
-        )
-    }
-
-    if (showTransposeSheet) {
-        TransposeBottomSheet(
-            keys = keyList, originalKey = displayOriginalKey, activeKeyLabel = currentKeyLabel,
-            onSelectKey = { chosen ->
-                val targetConcertSemi = ((chosen.semitoneFromC - settings.instrument.semitones) % 12 + 12) % 12
-                val shift = ((targetConcertSemi - originalKey.semitoneFromC) % 12 + 12) % 12
-                val baseF = chosen.fifths - settings.instrument.fifthsShift
-                transposeSemitones = shift; activeFifths = baseF
-                onSaveTranspose(shift, baseF); showTransposeSheet = false
-            },
-            onResetOriginal = { transposeSemitones = 0; activeFifths = editableSong.originalFifths; onSaveTranspose(0, editableSong.originalFifths); showTransposeSheet = false },
-            onDismiss = { showTransposeSheet = false }
-        )
-    }
-
-    if (showExportSheet) {
-        ModalBottomSheet(onDismissRequest = { showExportSheet = false }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-                Text("Exportar ${editableSong.title} ($currentKeyLabel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                ListItem({ Text("Exportar como PDF") }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) },
-                    modifier = Modifier.clickable { showExportSheet = false; onExportPdf(transposeSemitones, activeFifths) })
-                ListItem({ Text("Exportar como MusicXML (.musicxml)") }, leadingContent = { Icon(Icons.Default.Code, null) },
-                    modifier = Modifier.clickable { showExportSheet = false; onExportXml(transposeSemitones, activeFifths) })
+        for (i in 1 until flatCells.size) {
+            val crossesRow = (i / rowTargetCells) != ((i - 1) / rowTargetCells)
+            if (flatCells[i].barStart || crossesRow) {
+                flushMeasure(curStart, i)
+                curStart = i
             }
         }
+        flushMeasure(curStart, flatCells.size)
+
+        return FullShiftResult(
+            song = song.copy(measures = newMeasures),
+            cursor = EditorCursor(outMeasureIdx.coerceIn(0, (newMeasures.size - 1).coerceAtLeast(0)), outBeatSlot),
+            annotations = newAnnotations,
+            grids = newGrids
+        )
     }
-}
 
-@Composable
-private fun TransposeSharpFlatIcon(bravuraTypeface: Typeface, color: Color) {
-    Canvas(Modifier.size(30.dp, 36.dp)) {
-        drawIntoCanvas { canvas ->
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = bravuraTypeface; textSize = 64f; this.color = color.toArgb() }
-            val sb = Rect(); p.getTextBounds("\uE262", 0, 1, sb)
-            p.textSize = 64f * ((size.height * 0.48f) / sb.height().toFloat().coerceAtLeast(1f))
-            p.getTextBounds("\uE262", 0, 1, sb)
-            canvas.nativeCanvas.drawText("\uE262", size.width / 2f - (sb.left + sb.right) / 2f, size.height * 0.25f - (sb.top + sb.bottom) / 2f, p)
+    fun insertSpaceAndShiftRightFull(
+        song: ParsedSong,
+        cursor: EditorCursor,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.isEmpty()) return FullShiftResult(song, cursor, annotations, grids)
+        val (cells, offsets) = flattenFull(song, annotations, grids)
+        val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
+        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, (cells.size - 1).coerceAtLeast(0))
 
-            p.textSize = 64f
-            val fb = Rect(); p.getTextBounds("\uE260", 0, 1, fb)
-            p.textSize = 64f * ((size.height * 0.50f) / fb.height().toFloat().coerceAtLeast(1f))
-            p.getTextBounds("\uE260", 0, 1, fb)
-            canvas.nativeCanvas.drawText("\uE260", size.width / 2f - (fb.left + fb.right) / 2f, size.height * 0.74f - (fb.top + fb.bottom) / 2f, p)
+        val nextWasBarStart = cells.getOrNull(g)?.barStart == true
+        cells.add(g, FlatBeatCell(barStart = false))
+        if (g == 0 && cells.size > 1) {
+            cells[1] = cells[1].copy(barStart = true)
+        } else if (nextWasBarStart && g + 1 < cells.size) {
+            cells[g + 1] = cells[g + 1].copy(barStart = true)
         }
+        return rebuildPreservingBarlines(song, cells, (g + 1).coerceAtMost(cells.lastIndex))
     }
-}
 
-private fun buildMeasureRowsIndexed(measures: List<ParsedMeasure>, barsPerLine: Int, defBarCells: Int): List<List<Pair<Int, ParsedMeasure>>> {
-    val maxCols = if (barsPerLine >= 8) 8 else 4
-    val rowTargetUnits = maxCols * defBarCells
-    val rows = mutableListOf<List<Pair<Int, ParsedMeasure>>>()
-    var current = mutableListOf<Pair<Int, ParsedMeasure>>()
-    var curUnits = 0
-    measures.forEachIndexed { idx, m ->
-        val mUnits = m.customCellCount ?: defBarCells
-        val hasCustom = m.customCellCount != null || current.any { it.second.customCellCount != null }
-        if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) {
-            rows.add(current); current = mutableListOf(); curUnits = 0
+    fun deleteCellAndShiftLeftFull(
+        song: ParsedSong,
+        cursor: EditorCursor,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.isEmpty()) return FullShiftResult(song, cursor, annotations, grids)
+        val (cells, offsets) = flattenFull(song, annotations, grids)
+        if (cells.size <= 1) return FullShiftResult(song, cursor, annotations, grids)
+        val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
+        val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, cells.lastIndex)
+        val removed = cells.removeAt(g)
+        if (removed.barStart && g < cells.size && g > 0 && !cells[g].barStart) {
+            cells[g] = cells[g].copy(barStart = true)
         }
-        current.add(idx to m); curUnits += mUnits
+        return rebuildPreservingBarlines(song, cells, g.coerceIn(0, (cells.size - 1).coerceAtLeast(0)))
     }
-    if (current.isNotEmpty()) rows.add(current)
-    return rows
+
+    fun addMeasureBeforeFull(
+        song: ParsedSong,
+        beforeIndex: Int,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
+        val list = song.measures.toMutableList()
+        val insertIdx = beforeIndex.coerceIn(0, list.size)
+        val refTime = if (insertIdx == 0) song.measures.firstOrNull()?.timeSignatureChange else null
+        list.add(insertIdx, ParsedMeasure(number = insertIdx + 1, chords = emptyList(), timeSignatureChange = refTime))
+        if (insertIdx == 0 && list.size > 1) list[1] = list[1].copy(timeSignatureChange = null)
+        val renumbered = list.mapIndexed { idx, m ->
+            m.copy(number = idx + 1, startsNewLine = idx > 0 && idx % barsPerLine == 0)
+        }
+        val insertMeasureNum = insertIdx + 1
+        val newAnns = annotations.map { a -> if (a.measureNumber >= insertMeasureNum) a.copy(measureNumber = a.measureNumber + 1) else a }
+        val newGrids = grids.map { gr -> if (gr.measureNumber >= insertMeasureNum) gr.copy(measureNumber = gr.measureNumber + 1) else gr }
+        return FullShiftResult(song.copy(measures = renumbered), EditorCursor(insertIdx, 0), newAnns, newGrids)
+    }
+
+    fun removeMeasureFull(
+        song: ParsedSong,
+        removeIndex: Int,
+        annotations: List<MeasureAnnotationEntity>,
+        grids: List<MeasureGridEntity>
+    ): FullShiftResult {
+        if (song.measures.size <= 1) return FullShiftResult(song, EditorCursor(0, 0), annotations, grids)
+        val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
+        val list = song.measures.toMutableList()
+        val idx = removeIndex.coerceIn(0, list.lastIndex)
+        val removeNum = list[idx].number
+        list.removeAt(idx)
+        val renumbered = list.mapIndexed { i, m -> m.copy(number = i + 1, startsNewLine = i > 0 && i % barsPerLine == 0) }
+        val newAnns = annotations.filterNot { it.measureNumber == removeNum }.map { a ->
+            if (a.measureNumber > removeNum) a.copy(measureNumber = a.measureNumber - 1) else a
+        }
+        val newGrids = grids.filterNot { it.measureNumber == removeNum }.map { gr ->
+            if (gr.measureNumber > removeNum) gr.copy(measureNumber = gr.measureNumber - 1) else gr
+        }
+        return FullShiftResult(song.copy(measures = renumbered), EditorCursor(idx.coerceIn(0, renumbered.lastIndex), 0), newAnns, newGrids)
+    }
+
+    fun setTimeSignature(song: ParsedSong, measureIndex: Int, beats: Int, beatType: Int): ParsedSong {
+        val list = song.measures.toMutableList()
+        val m = list.getOrNull(measureIndex) ?: return song
+        list[measureIndex] = m.copy(timeSignatureChange = beats to beatType, customCellCount = null)
+        return if (measureIndex == 0) song.copy(beatsPerMeasure = beats, beatType = beatType, measures = list) else song.copy(measures = list)
+    }
+
+    fun setRepeatMode(song: ParsedSong, measureIndex: Int, mode: MeasureRepeatMode): ParsedSong {
+        val list = song.measures.toMutableList()
+        val m = list.getOrNull(measureIndex) ?: return song
+        when (mode) {
+            MeasureRepeatMode.TWO_BAR_FIRST -> {
+                list[measureIndex] = m.copy(repeatMode = MeasureRepeatMode.TWO_BAR_FIRST, chords = emptyList())
+                if (measureIndex + 1 < list.size) list[measureIndex + 1] = list[measureIndex + 1].copy(repeatMode = MeasureRepeatMode.TWO_BAR_SECOND, chords = emptyList())
+            }
+            MeasureRepeatMode.ONE_BAR -> list[measureIndex] = m.copy(repeatMode = MeasureRepeatMode.ONE_BAR, chords = emptyList())
+            else -> list[measureIndex] = m.copy(repeatMode = MeasureRepeatMode.NONE)
+        }
+        return song.copy(measures = list)
+    }
+
+    fun setEnding(song: ParsedSong, measureIndex: Int, endingNumber: String?): ParsedSong {
+        val list = song.measures.toMutableList()
+        val m = list.getOrNull(measureIndex) ?: return song
+        list[measureIndex] = if (endingNumber == null) m.copy(endingNumber = null, endingRole = EndingSpanRole.NONE)
+        else m.copy(endingNumber = endingNumber, endingRole = EndingSpanRole.SINGLE)
+        return song.copy(measures = list)
+    }
+
+    fun moveCursor(song: ParsedSong, cursor: EditorCursor, delta: Int): EditorCursor {
+        if (song.measures.isEmpty()) return EditorCursor(0, 0)
+        var mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
+        var slot = cursor.beatSlot + delta
+        while (slot < 0 && mIdx > 0) { mIdx--; slot += slotsForMeasure(song, mIdx) }
+        while (slot >= slotsForMeasure(song, mIdx) && mIdx < song.measures.lastIndex) { slot -= slotsForMeasure(song, mIdx); mIdx++ }
+        return EditorCursor(mIdx, slot.coerceIn(0, slotsForMeasure(song, mIdx) - 1))
+    }
 }
