@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -61,7 +62,8 @@ fun EditorKeyboard(
     onSetLeftBar: (repeatStart: Boolean, doubleBarStart: Boolean) -> Unit,
     onSetRightBar: (repeatEnd: Boolean, doubleBarEnd: Boolean, finalBarEnd: Boolean) -> Unit,
     onSetMeasureText: (isBottom: Boolean, text: String?) -> Unit,
-    onSelectRhythmSlot: (Int) -> Unit, onChangeRhythmSubdivision: (Int) -> Unit,
+    onSelectRhythmSlot: (Int) -> Unit, onMoveRhythmSlot: (Int) -> Unit = {},
+    onChangeRhythmSubdivision: (Int) -> Unit,
     onSetRhythmSymbol: (slotIndex: Int, symbol: MusicSymbolType, hasDot: Boolean, hasTie: Boolean) -> Unit,
     onDeleteRhythmSlot: (Int) -> Unit, onDone: () -> Unit
 ) {
@@ -116,7 +118,9 @@ fun EditorKeyboard(
                                 Box(Modifier.weight(0.75f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onSetAccidental(1, true) }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE262", bravuraTypeface, Color.White, 0.72f) }
                                 Box(Modifier.weight(0.75f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { onSetAccidental(-1, true) }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE260", bravuraTypeface, Color.White, 0.76f) }
                                 Box(Modifier.weight(0.85f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.ACCIDENTALS }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE261\uE263", bravuraTypeface, Color.White, 0.62f) }
-                                EdKey("Tens. ▾", orange.copy(alpha = 0.92f), Modifier.weight(1.25f), 11.5.sp) { activePopup = EditorPopup.TENSIONS }
+                                Box(Modifier.weight(1.25f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(orange.copy(alpha = 0.92f)).clickable { activePopup = EditorPopup.TENSIONS }, contentAlignment = Alignment.Center) {
+                                    C7b9ChordLabel(Color.White)
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                 EdKey("-", keyAltBg, Modifier.weight(1f), 22.sp) { onToggleSimpleQuality("-") }
@@ -139,7 +143,7 @@ fun EditorKeyboard(
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.REPEATS }, contentAlignment = Alignment.Center) { RepeatMeasureIcon(false, Color.White) }
-                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.MEASURE_TS }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE08B", bravuraTypeface, Color.White, 0.78f) }
+                        Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.MEASURE_TS }, contentAlignment = Alignment.Center) { TimeSigToolbarIcon(Color.White) }
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SIGNS }, contentAlignment = Alignment.Center) { BravuraCenteredGlyph("\uE047", bravuraTypeface, Color.White, 0.78f) }
                         Box(Modifier.weight(1f).height(33.dp).clip(RoundedCornerShape(7.dp)).background(keyAltBg).clickable { activePopup = EditorPopup.SECTIONS }, contentAlignment = Alignment.Center) {
                             Box(Modifier.border(1.4.dp, Color.White, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
@@ -183,15 +187,22 @@ fun EditorKeyboard(
                     val curAnn = rhythmAnnotations.find { it.slotIndex == rhythmSelectedSlot }
                     val curDot = curAnn?.hasDot ?: false; val curTie = curAnn?.hasTieToNext ?: false
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Compás ${cursor.measureIndex + 1} • Cas. ${rhythmSelectedSlot + 1}/$rhythmSlotCount", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(keyBg).clickable { onMoveRhythmSlot(-1) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Anterior", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(orange).clickable { onMoveRhythmSlot(1) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Siguiente", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             listOf(2, 3, 4, 6, 8, 9, 12).forEach { c ->
-                                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(if (rhythmSlotCount == c) orange else keyBg).clickable { onChangeRhythmSubdivision(c) }.padding(horizontal = 5.dp, vertical = 3.dp)) {
-                                    Text("$c", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(if (rhythmSlotCount == c) orange else keyBg).clickable { onChangeRhythmSubdivision(c) }.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                                    Text("$c", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
-                            IconButton({ onDeleteRhythmSlot(rhythmSelectedSlot) }, enabled = curAnn != null, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Delete, "Borrar", tint = if (curAnn != null) Color(0xFFFF8A80) else Color.Gray, modifier = Modifier.size(16.dp))
+                            IconButton({ onDeleteRhythmSlot(rhythmSelectedSlot) }, enabled = curAnn != null, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Default.Delete, "Borrar", tint = if (curAnn != null) Color(0xFFFF8A80) else Color.Gray, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -311,14 +322,19 @@ fun EditorKeyboard(
 
     if (activePopup == EditorPopup.MEASURE_TS) {
         val curTs = ChartEditorOps.timeSigAt(song, cursor.measureIndex)
-        var num by remember { mutableIntStateOf(curTs.first) }; var den by remember { mutableIntStateOf(curTs.second) }
+        var num by remember { mutableIntStateOf(curTs.first) }
+        var den by remember { mutableIntStateOf(curTs.second.let { if (it in listOf(1, 2, 4, 8, 16)) it else 4 }) }
         ModalBottomSheet({ activePopup = EditorPopup.NONE }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ onAddMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(44.dp)) {
-                        Text("\uE08B", fontFamily = BravuraFontFamily, fontSize = 24.sp, color = Color.White); Spacer(Modifier.width(8.dp)); Text("+", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Añadir compás", fontWeight = FontWeight.Bold)
                     }
-                    OutlinedButton({ onRemoveMeasure(); activePopup = EditorPopup.NONE }, Modifier.weight(1f).height(44.dp), enabled = song.measures.size > 1) { Icon(Icons.Default.Delete, "Borrar compás") }
+                    OutlinedButton({ onRemoveMeasure(); activePopup = EditorPopup.NONE }, Modifier.width(60.dp).height(44.dp), contentPadding = PaddingValues(0.dp), enabled = song.measures.size > 1) {
+                        Icon(Icons.Default.Delete, "Borrar compás")
+                    }
                 }
                 HorizontalDivider()
                 Text("Numerador (2..12):", style = MaterialTheme.typography.labelLarge)
@@ -331,14 +347,14 @@ fun EditorKeyboard(
                         repeat(6 - rowN.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                Text("Denominador:", style = MaterialTheme.typography.labelLarge)
+                Text("Denominador (1, 2, 4, 8, 16):", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf(1, 2, 3, 4, 5, 8).forEach { d ->
+                    listOf(1, 2, 4, 8, 16).forEach { d ->
                         FilledTonalButton({ den = d }, Modifier.weight(1f).height(36.dp), contentPadding = PaddingValues(0.dp),
                             colors = if (den == d) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()) { Text("$d", fontWeight = FontWeight.Bold) }
                     }
                 }
-                Button({ onSetTimeSignature(num, den); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("$num/$den") }
+                Button({ onSetTimeSignature(num, den); activePopup = EditorPopup.NONE }, Modifier.fillMaxWidth()) { Text("$num/$den", fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -396,6 +412,22 @@ fun EditorKeyboard(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun C7b9ChordLabel(color: Color) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.Center) {
+        Text("C", color = color, fontFamily = HandwrittenChordFont, fontSize = 18.sp, fontWeight = FontWeight.Bold, lineHeight = 18.sp)
+        Text("7♭9", color = color, fontFamily = HandwrittenChordFont, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, lineHeight = 11.sp, modifier = Modifier.padding(top = 1.dp))
+    }
+}
+
+@Composable
+private fun TimeSigToolbarIcon(color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("4", color = color, fontFamily = HandwrittenChordFont, fontSize = 12.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
+        Text("4", color = color, fontFamily = HandwrittenChordFont, fontSize = 12.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
