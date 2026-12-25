@@ -346,10 +346,19 @@ fun HandwritingChordPad(
                     }
                 }
 
+                // Si el acorde tiene bajo (p.ej. C/E), la alteración se aplica al bajo (C/E#)
                 Row(Modifier.height(27.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf("♯" to 1, "♭" to -1, "♮" to 0, "𝄪" to 2, "𝄫" to -2).forEach { (sym, alt) ->
                         Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
-                            .clickable { modifyCurrentChord { it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt) } }, contentAlignment = Alignment.Center) {
+                            .clickable {
+                                modifyCurrentChord {
+                                    if (it.bassStep != null) {
+                                        it.copy(bassAlter = if (it.bassAlter == alt) 0 else alt)
+                                    } else {
+                                        it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt)
+                                    }
+                                }
+                            }, contentAlignment = Alignment.Center) {
                             Text(sym, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
