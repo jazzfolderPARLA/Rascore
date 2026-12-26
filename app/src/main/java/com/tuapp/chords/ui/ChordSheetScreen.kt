@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -124,14 +125,21 @@ fun ChordSheetScreen(
     var showExportSheet by remember { mutableStateOf(false) }
     var showMetronomeSheet by remember { mutableStateOf(false) }
     var showMetadataDialog by remember { mutableStateOf(false) }
-    var isEditMode by remember { mutableStateOf(false) }
-    var isHandwritingMode by remember { mutableStateOf(false) }
+    var isEditMode by rememberSaveable(song.title) { mutableStateOf(false) }
+    var isHandwritingMode by rememberSaveable(song.title) { mutableStateOf(false) }
 
-    var editorCursor by remember(song.title) { mutableStateOf(EditorCursor(0, 0)) }
-    var editorTabMode by remember { mutableStateOf(EditorTabMode.CHORDS) }
-    var awaitingBass by remember { mutableStateOf(false) }
-    var editingBass by remember { mutableStateOf(false) }
-    var rhythmSelectedSlot by remember { mutableIntStateOf(0) }
+    var cursorMeasureIdx by rememberSaveable(song.title) { mutableIntStateOf(0) }
+    var cursorBeatSlot by rememberSaveable(song.title) { mutableIntStateOf(0) }
+    val editorCursor = EditorCursor(cursorMeasureIdx, cursorBeatSlot)
+    fun setCursor(c: EditorCursor) { cursorMeasureIdx = c.measureIndex; cursorBeatSlot = c.beatSlot }
+
+    var editorTabModeName by rememberSaveable(song.title) { mutableStateOf(EditorTabMode.CHORDS.name) }
+    val editorTabMode = runCatching { EditorTabMode.valueOf(editorTabModeName) }.getOrDefault(EditorTabMode.CHORDS)
+    fun setTabMode(mode: EditorTabMode) { editorTabModeName = mode.name }
+
+    var awaitingBass by rememberSaveable(song.title) { mutableStateOf(false) }
+    var editingBass by rememberSaveable(song.title) { mutableStateOf(false) }
+    var rhythmSelectedSlot by rememberSaveable(song.title) { mutableIntStateOf(0) }
 
     val measureBounds = remember { mutableStateMapOf<Int, ComposeRect>() }
     var containerRootOffset by remember { mutableStateOf(Offset.Zero) }
@@ -292,15 +300,12 @@ fun ChordSheetScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.ContentCopy, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
-                        Text(
-                            "${clip.items.size} comp. (${clip.scope.label})",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
-                        )
+                        Text("${clip.items.size} comp. (${clip.scope.label})", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         FilledTonalButton(
                             onClick = {
                                 val res = ChartEditorOps.pasteAt(editableSong, editorCursor.measureIndex, clip, editableAnns, editableGrids)
                                 applyFullEdit(res.song, res.annotations, res.grids)
-                                editorCursor = res.cursor
+                                setCursor(res.cursor)
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(containerColor = toolBarOrange, contentColor = Color.White),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -357,11 +362,13 @@ fun ChordSheetScreen(
                 val rowHasAnnList = measureRows.map { row -> isEditMode || row.any { (_, m) -> annotationsByMeasure[m.number].orEmpty().isNotEmpty() } }
                 val rowHasBotList = measureRows.map { row -> row.any { (_, m) -> !m.repeatCountText.isNullOrBlank() || !m.bottomText.isNullOrBlank() } }
 
-                val topBandCount = measureRows.indices.count { rowHasTopList[it] || rowHasAnnList[it] }
+                val marksCount = rowHasTopList.count { it }
+                val annCount = rowHasAnnList.count { it }
+                val noneTopCount = measureRows.indices.count { !rowHasTopList[it] && !rowHasAnnList[it] }
                 val botCount = rowHasBotList.count { it }
-                val compactFixedDp = headerEstDp + (topBandCount * 17 + (rowCount - topBandCount) * 4).dp + (botCount * 17 + (rowCount - botCount) * 2).dp + ((rowCount - 1) * 2).dp + 6.dp
-                val useRoomy = !isEditMode && (isLandscape || ((maxHeight - compactFixedDp) / rowCount) > 54.dp)
 
+                val useRoomy = !isEditMode && isLandscape
+                val marksBandDp = if (useRoomy) 19.dp else 16.dp
                 val topBandDp = if (useRoomy) 20.dp else 17.dp
                 val plainTopDp = if (useRoomy) 6.dp else 4.dp
                 val bottomBandDp = if (useRoomy) 20.dp else 17.dp
@@ -369,10 +376,11 @@ fun ChordSheetScreen(
                 val rowGapDp = if (useRoomy) 6.dp else 2.dp
 
                 val barHeightDp = if (isLandscape && !isEditMode) {
-                    val visFixed = headerEstDp + (topBandDp * minOf(topBandCount, targetVisibleRows)) + (plainTopDp * (targetVisibleRows - minOf(topBandCount, targetVisibleRows)).coerceAtLeast(0)) + (rowGapDp * (targetVisibleRows - 1)) + 8.dp
-                    ((maxHeight - visFixed) / targetVisibleRows).coerceIn(48.dp, 68.dp)
+                    val visRows = targetVisibleRows.coerceAtLeast(1)
+                    val estFixed = headerEstDp + (topBandDp * minOf(annCount, visRows)) + (marksBandDp * minOf(marksCount, visRows)) + (rowGapDp * (visRows - 1)) + 8.dp
+                    ((maxHeight - estFixed) / visRows).coerceIn(46.dp, 68.dp)
                 } else {
-                    val finalFixedDp = headerEstDp + topBandDp * topBandCount + plainTopDp * (rowCount - topBandCount) + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
+                    val finalFixedDp = headerEstDp + marksBandDp * marksCount + topBandDp * annCount + plainTopDp * noneTopCount + bottomBandDp * botCount + plainBottomDp * (rowCount - botCount) + rowGapDp * (rowCount - 1) + 6.dp
                     ((maxHeight - finalFixedDp) / rowCount).coerceIn(32.dp, 62.dp)
                 }
                 val minColsPerRow = maxOf(4, editableSong.barsPerLine)
@@ -423,7 +431,9 @@ fun ChordSheetScreen(
                             ?: if (rowIndex == 0) (editableSong.beatsPerMeasure to editableSong.beatType) else null
                         val hasCustomWeights = rowPairs.any { (_, m) -> m.customCellCount != null }
                         val rowUsedUnits = rowPairs.sumOf { (_, m) -> m.customCellCount ?: defBarCells }
-                        val topBarOffsetDp = if (rowHasTop || rowHasAnnotations) topBandDp else plainTopDp
+                        val topBarOffsetDp = if (rowHasTop || rowHasAnnotations) {
+                            (if (rowHasTop) marksBandDp else 0.dp) + (if (rowHasAnnotations) topBandDp else 0.dp)
+                        } else plainTopDp
                         val bottomPadDp = if (rowHasBottom) bottomBandDp else plainBottomDp
 
                         Row(modifier = Modifier.fillMaxWidth().height(topBarOffsetDp + barHeightDp + bottomPadDp)) {
@@ -455,13 +465,13 @@ fun ChordSheetScreen(
                                     slotCount = gridsByMeasure[measure.number] ?: mDefaultRhythmSlots,
                                     editBeatSlots = beatCount, selectedBeatSlot = selSlot,
                                     reserveTopSpace = rowHasTop, reserveAnnSpace = rowHasAnnotations, reserveBottomSpace = rowHasBottom,
-                                    barHeightDp = barHeightDp, topBandDp = topBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
+                                    barHeightDp = barHeightDp, topBandDp = topBandDp, marksBandDp = marksBandDp, plainTopDp = plainTopDp, bottomBandDp = bottomBandDp, plainBottomDp = plainBottomDp,
                                     transposeSemitones = effectiveShift, targetFifths = effectiveFifths, sourceFifths = editableSong.originalFifths,
                                     annotations = annotationsByMeasure[measure.number].orEmpty(), isEditMode = isEditMode,
                                     chordFont = HandwrittenChordFont, chordTypeface = chordTypeface, bravuraTypeface = bravuraTypeface,
                                     chartBg = chartBg, chartInk = chartInk, chartMuted = chartMuted, accentColor = signColor,
-                                    onSlotClick = { sIdx -> editorCursor = EditorCursor(globalIdx, 0); rhythmSelectedSlot = sIdx; editorTabMode = EditorTabMode.RHYTHM; isHandwritingMode = false; awaitingBass = false; editingBass = false },
-                                    onBeatCellClick = { bIdx -> editorCursor = EditorCursor(globalIdx, bIdx); awaitingBass = false; editingBass = false; editorTabMode = EditorTabMode.CHORDS },
+                                    onSlotClick = { sIdx -> setCursor(EditorCursor(globalIdx, 0)); rhythmSelectedSlot = sIdx; setTabMode(EditorTabMode.RHYTHM); isHandwritingMode = false; awaitingBass = false; editingBass = false },
+                                    onBeatCellClick = { bIdx -> setCursor(EditorCursor(globalIdx, bIdx)); awaitingBass = false; editingBass = false; setTabMode(EditorTabMode.CHORDS) },
                                     modifier = Modifier.weight(cellWeight).onGloballyPositioned { coords ->
                                         measureBounds[globalIdx] = coords.boundsInRoot()
                                     }
@@ -511,7 +521,7 @@ fun ChordSheetScreen(
                 canUndo = undoStack.isNotEmpty(),
                 onExitHandwriting = { isHandwritingMode = false },
                 onUndo = { undoEdit() },
-                onMoveCursor = { delta -> editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta); awaitingBass = false; editingBass = false },
+                onMoveCursor = { delta -> setCursor(ChartEditorOps.moveCursor(editableSong, editorCursor, delta)); awaitingBass = false; editingBass = false },
                 onCommitChord = { sym -> applySongEdit(ChartEditorOps.withChordAt(editableSong, editorCursor, sym)); awaitingBass = false; editingBass = false },
                 onSetTensionDirectly = { q -> applySongEdit(ChartEditorOps.setQuality(editableSong, editorCursor, q)) },
                 modifier = Modifier.fillMaxHeight(0.48f)
@@ -524,7 +534,7 @@ fun ChordSheetScreen(
                 rhythmSlotCount = activeRhythmSlots,
                 rhythmSelectedSlot = rhythmSelectedSlot.coerceIn(0, (activeRhythmSlots - 1).coerceAtLeast(0)),
                 rhythmAnnotations = annotationsByMeasure[activeMeasureNum].orEmpty(),
-                onChangeTabMode = { editorTabMode = it },
+                onChangeTabMode = { setTabMode(it) },
                 onOpenHandwriting = { isHandwritingMode = true },
                 onSelectNote = { step ->
                     val wasAwaitingBass = awaitingBass
@@ -555,28 +565,28 @@ fun ChordSheetScreen(
                 onUndo = { undoEdit() },
                 onDeleteAndShiftLeft = {
                     val res = ChartEditorOps.deleteCellAndShiftLeftFull(editableSong, editorCursor, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
+                    applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
                     awaitingBass = false; editingBass = false
                 },
                 onInsertSpace = {
                     val res = ChartEditorOps.insertSpaceAndShiftRightFull(editableSong, editorCursor, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
+                    applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
                     awaitingBass = false; editingBass = false
                 },
                 onMoveCursor = { delta ->
-                    editorCursor = ChartEditorOps.moveCursor(editableSong, editorCursor, delta)
+                    setCursor(ChartEditorOps.moveCursor(editableSong, editorCursor, delta))
                     awaitingBass = false; editingBass = false
                 },
                 onSetRepeatMode = { mode -> applySongEdit(ChartEditorOps.setRepeatMode(editableSong, editorCursor.measureIndex, mode)) },
                 onAddMeasure = {
                     val res = ChartEditorOps.addMeasureBeforeFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
-                    applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
+                    applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
                     awaitingBass = false; editingBass = false
                 },
                 onRemoveMeasure = {
                     if (editableSong.measures.size > 1) {
                         val res = ChartEditorOps.removeMeasureFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids)
-                        applyFullEdit(res.song, res.annotations, res.grids); editorCursor = res.cursor
+                        applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
                         awaitingBass = false; editingBass = false
                     }
                 },
@@ -595,7 +605,12 @@ fun ChordSheetScreen(
                 },
                 onToggleFine = {
                     val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = m.copy(bottomText = if (m.bottomText.equals("Fine", true)) null else "Fine")
+                    val nextBot = if (ChartEditorOps.beatTextAt(m.bottomText, editorCursor.beatSlot).equals("Fine", true)) {
+                        ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, null)
+                    } else {
+                        ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, "Fine")
+                    }
+                    list[editorCursor.measureIndex] = m.copy(bottomText = nextBot)
                     applySongEdit(editableSong.copy(measures = list))
                 },
                 onSetRehearsal = { sec ->
@@ -613,7 +628,11 @@ fun ChordSheetScreen(
                 },
                 onSetMeasureText = { isBottom, text ->
                     val list = editableSong.measures.toMutableList(); val m = list[editorCursor.measureIndex]
-                    list[editorCursor.measureIndex] = if (isBottom) m.copy(bottomText = text) else m.copy(staffText = text)
+                    list[editorCursor.measureIndex] = if (isBottom) {
+                        m.copy(bottomText = ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, text))
+                    } else {
+                        m.copy(staffText = ChartEditorOps.withBeatText(m.staffText, editorCursor.beatSlot, text))
+                    }
                     applySongEdit(editableSong.copy(measures = list))
                 },
                 onSelectRhythmSlot = { rhythmSelectedSlot = it },
@@ -630,7 +649,7 @@ fun ChordSheetScreen(
                         while (sIdx < 0 && mIdx > 0) { mIdx--; sIdx += slotsIn(mIdx) }
                         while (sIdx >= slotsIn(mIdx) && mIdx < measures.lastIndex) { sIdx -= slotsIn(mIdx); mIdx++ }
                         val clampedSlot = sIdx.coerceIn(0, (slotsIn(mIdx) - 1).coerceAtLeast(0))
-                        editorCursor = EditorCursor(mIdx, 0)
+                        setCursor(EditorCursor(mIdx, 0))
                         rhythmSelectedSlot = clampedSlot
                     }
                 },
@@ -667,7 +686,7 @@ fun ChordSheetScreen(
                     Button(
                         onClick = {
                             clipboard = ChartEditorOps.copySelection(editableSong, range.first, range.last, selectedScope, editableAnns, editableGrids)
-                            editorCursor = EditorCursor(range.first, 0)
+                            setCursor(EditorCursor(range.first, 0))
                             clearSelection()
                         },
                         modifier = Modifier.weight(1f)
@@ -681,7 +700,7 @@ fun ChordSheetScreen(
                             val (clip, res) = ChartEditorOps.cutSelection(editableSong, range.first, range.last, selectedScope, editableAnns, editableGrids)
                             clipboard = clip
                             applyFullEdit(res.song, res.annotations, res.grids)
-                            editorCursor = res.cursor
+                            setCursor(res.cursor)
                             clearSelection()
                         },
                         modifier = Modifier.weight(1f)
@@ -696,7 +715,7 @@ fun ChordSheetScreen(
                         onClick = {
                             val res = ChartEditorOps.pasteAt(editableSong, range.first, clip, editableAnns, editableGrids)
                             applyFullEdit(res.song, res.annotations, res.grids)
-                            editorCursor = res.cursor
+                            setCursor(res.cursor)
                             clearSelection()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = toolBarOrange, contentColor = Color.White),
