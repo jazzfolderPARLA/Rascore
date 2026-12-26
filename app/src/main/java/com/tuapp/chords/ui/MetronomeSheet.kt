@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tuapp.chords.data.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -119,7 +120,7 @@ fun MetronomeSheet(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Metrónomo", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(tr("Metrónomo", "Metronome"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Button(
                     onClick = onTogglePlay,
                     colors = ButtonDefaults.buttonColors(containerColor = orange, contentColor = Color.White),
@@ -160,7 +161,7 @@ fun MetronomeSheet(
             )
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Beat (tiempos por compás)", style = MaterialTheme.typography.labelLarge)
+                Text(tr("Beat (tiempos por compás)", "Beat (beats per bar)"), style = MaterialTheme.typography.labelLarge)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..7).forEach { b ->
                         val selected = beatsPerCycle == b
