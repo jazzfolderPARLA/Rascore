@@ -170,8 +170,9 @@ fun EditorKeyboard(
 
                 EditorTabMode.TEXT -> {
                     var isBottom by remember(cursor.measureIndex) { mutableStateOf(true) }
-                    val existingTxt = if (isBottom) measure?.bottomText.orEmpty() else measure?.staffText.orEmpty()
-                    var txtInput by remember(cursor.measureIndex, isBottom) { mutableStateOf(existingTxt) }
+                    val rawField = if (isBottom) measure?.bottomText else measure?.staffText
+                    val existingTxt = ChartEditorOps.beatTextAt(rawField, cursor.beatSlot)
+                    var txtInput by remember(cursor.measureIndex, cursor.beatSlot, isBottom, existingTxt) { mutableStateOf(existingTxt) }
                     val presets = listOf("to coda", "D.S. al Coda", "D.C. al Fine", "Fine", "7x", "2x", "3x", "Solo")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(isBottom, { isBottom = true }, { Text("Debajo del sistema") }, colors = orangeChipColors)
@@ -181,7 +182,7 @@ fun EditorKeyboard(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { presets.drop(4).forEach { p -> EdKey(p, keyAltBg, Modifier.weight(1f), 10.5.sp) { txtInput = p; onSetMeasureText(isBottom, p) } } }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(
-                            txtInput, { txtInput = it }, placeholder = { Text("Texto libre...") }, singleLine = true, modifier = Modifier.weight(1f),
+                            txtInput, { txtInput = it }, placeholder = { Text("Texto en pulso ${cursor.beatSlot + 1}...") }, singleLine = true, modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                                 focusedBorderColor = orange, unfocusedBorderColor = Color(0xFF555566), cursorColor = orange
@@ -194,8 +195,8 @@ fun EditorKeyboard(
                         IconButton({ txtInput = ""; onSetMeasureText(isBottom, null) }) { Icon(Icons.Default.Delete, "Borrar", tint = Color(0xFFFF8A80)) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NavArrowButton("Compás ant.", true, keyBg, Modifier.weight(1f)) { onMoveCursor(-ChartEditorOps.slotsForMeasure(song, cursor.measureIndex)) }
-                        NavArrowButton("Compás sig.", false, orange, Modifier.weight(1f)) { onMoveCursor(ChartEditorOps.slotsForMeasure(song, cursor.measureIndex)) }
+                        NavArrowButton("Anterior", true, keyBg, Modifier.weight(1f)) { onMoveCursor(-1) }
+                        NavArrowButton("Siguiente", false, orange, Modifier.weight(1f)) { onMoveCursor(1) }
                     }
                 }
 
