@@ -15,9 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tuapp.chords.data.AppSettings
-import com.tuapp.chords.data.InstrumentTransposition
-import com.tuapp.chords.data.ReadingTheme
+import com.tuapp.chords.data.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,14 +24,18 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     settings: AppSettings, isBackingUp: Boolean, onBack: () -> Unit,
-    onSelectTheme: (ReadingTheme) -> Unit, onSelectInstrument: (InstrumentTransposition) -> Unit = {},
+    onSelectTheme: (ReadingTheme) -> Unit,
+    onSelectInstrument: (InstrumentTransposition) -> Unit = {},
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onCreateBackupClick: (fileName: String) -> Unit,
     onSaveBackupToDownloads: (fileName: String) -> Unit = {},
     onRestoreBackupClick: () -> Unit,
     onCancelBackupClick: () -> Unit = {}
 ) {
+    val isEs = LocalIsSpanish.current
     var expandInstrument by remember { mutableStateOf(false) }
     var expandTheme by remember { mutableStateOf(false) }
+    var expandLanguage by remember { mutableStateOf(false) }
     var expandLicenses by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
 
@@ -41,8 +43,8 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary, titleContentColor = Color.White, navigationIconContentColor = Color.White),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
-                title = { Text("Ajustes", fontWeight = FontWeight.Bold) }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Volver", "Back")) } },
+                title = { Text(tr("Ajustes", "Settings"), fontWeight = FontWeight.Bold) }
             )
         }
     ) { padding ->
@@ -50,19 +52,44 @@ fun SettingsScreen(
             if (isBackingUp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LinearProgressIndicator(Modifier.weight(1f))
-                    TextButton(onClick = onCancelBackupClick) { Text("Cancelar", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = onCancelBackupClick) { Text(tr("Cancelar", "Cancel"), color = MaterialTheme.colorScheme.error) }
                 }
             }
 
-            Text("Instrumento transpositor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(tr("Idioma / Language", "Language / Idioma"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Surface(onClick = { expandLanguage = !expandLanguage }, shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Language, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(settings.language.displayLabel(isEs), fontWeight = FontWeight.SemiBold)
+                        Text(settings.language.displaySubtitle(isEs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (expandLanguage) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+                }
+            }
+            AnimatedVisibility(visible = expandLanguage) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        CompactOptionRow(lang.displayLabel(isEs), lang.displaySubtitle(isEs), settings.language == lang) {
+                            onSelectLanguage(lang); expandLanguage = false
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text(tr("Instrumento transpositor", "Transposing instrument"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Surface(onClick = { expandInstrument = !expandInstrument }, shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(settings.instrument.name, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(30.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(settings.instrument.label, fontWeight = FontWeight.SemiBold)
-                        Text(settings.instrument.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(settings.instrument.displayLabel(isEs), fontWeight = FontWeight.SemiBold)
+                        Text(settings.instrument.displaySubtitle(isEs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(if (expandInstrument) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
                 }
@@ -70,16 +97,18 @@ fun SettingsScreen(
             AnimatedVisibility(visible = expandInstrument) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     InstrumentTransposition.entries.forEach { inst ->
-                        CompactOptionRow(inst.label, inst.subtitle, settings.instrument == inst) { onSelectInstrument(inst); expandInstrument = false }
+                        CompactOptionRow(inst.displayLabel(isEs), inst.displaySubtitle(isEs), settings.instrument == inst) {
+                            onSelectInstrument(inst); expandInstrument = false
+                        }
                     }
                 }
             }
 
             HorizontalDivider()
 
-            Text("Apariencia de lectura", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            val themeTitle = if (settings.theme == ReadingTheme.DARK_STAGE) "Modo Oscuro Escenario" else "Papel Cálido (Vista descansada)"
-            val themeSub = if (settings.theme == ReadingTheme.DARK_STAGE) "Fondo negro sin reflejos, ideal para tocar en directo" else "Tono crema suave sin blanco agresivo"
+            Text(tr("Apariencia de lectura", "Reading appearance"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            val themeTitle = if (settings.theme == ReadingTheme.DARK_STAGE) tr("Modo Oscuro Escenario", "Dark Stage Mode") else tr("Papel Cálido (Vista descansada)", "Warm Paper (Easy on eyes)")
+            val themeSub = if (settings.theme == ReadingTheme.DARK_STAGE) tr("Fondo negro sin reflejos, ideal para tocar en directo", "Glare-free black background, ideal for live gigs") else tr("Tono crema suave sin blanco agresivo", "Soft cream tone without harsh white")
             Surface(onClick = { expandTheme = !expandTheme }, shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -94,22 +123,32 @@ fun SettingsScreen(
             }
             AnimatedVisibility(visible = expandTheme) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CompactOptionRow("Modo Oscuro Escenario", "Fondo negro sin reflejos, ideal para tocar en directo", settings.theme == ReadingTheme.DARK_STAGE) { onSelectTheme(ReadingTheme.DARK_STAGE); expandTheme = false }
-                    CompactOptionRow("Papel Cálido (Vista descansada)", "Tono crema suave sin blanco agresivo", settings.theme == ReadingTheme.WARM_PAPER) { onSelectTheme(ReadingTheme.WARM_PAPER); expandTheme = false }
+                    CompactOptionRow(
+                        tr("Modo Oscuro Escenario", "Dark Stage Mode"),
+                        tr("Fondo negro sin reflejos, ideal para tocar en directo", "Glare-free black background, ideal for live gigs"),
+                        settings.theme == ReadingTheme.DARK_STAGE
+                    ) { onSelectTheme(ReadingTheme.DARK_STAGE); expandTheme = false }
+                    CompactOptionRow(
+                        tr("Papel Cálido (Vista descansada)", "Warm Paper (Easy on eyes)"),
+                        tr("Tono crema suave sin blanco agresivo", "Soft cream tone without harsh white"),
+                        settings.theme == ReadingTheme.WARM_PAPER
+                    ) { onSelectTheme(ReadingTheme.WARM_PAPER); expandTheme = false }
                 }
             }
 
             HorizontalDivider()
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Copia de seguridad (Backup)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Guarda o restaura todas tus canciones, setlists, órdenes, transposiciones y anotaciones en un único archivo .zip.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("Copia de seguridad (Backup)", "Backup"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    tr("Guarda o restaura todas tus canciones, setlists, órdenes, transposiciones y anotaciones en un único archivo .zip.", "Save or restore all your songs, setlists, order, transpositions, and annotations in a single .zip file."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Button({ showBackupDialog = true }, enabled = !isBackingUp, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Backup, null); Spacer(Modifier.width(8.dp)); Text("Crear copia de seguridad (.zip)")
+                    Icon(Icons.Default.Backup, null); Spacer(Modifier.width(8.dp)); Text(tr("Crear copia de seguridad (.zip)", "Create backup (.zip)"))
                 }
                 OutlinedButton(onRestoreBackupClick, enabled = !isBackingUp, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Restore, null); Spacer(Modifier.width(8.dp)); Text("Restaurar desde copia (.zip)")
+                    Icon(Icons.Default.Restore, null); Spacer(Modifier.width(8.dp)); Text(tr("Restaurar desde copia (.zip)", "Restore from backup (.zip)"))
                 }
             }
 
@@ -117,13 +156,15 @@ fun SettingsScreen(
 
             Surface(onClick = { expandLicenses = !expandLicenses }, shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Licencias tipográficas y avisos", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(tr("Licencias tipográficas y avisos", "Font licenses and notices"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     Icon(if (expandLicenses) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
                 }
             }
             AnimatedVisibility(visible = expandLicenses) {
-                Text("Esta aplicación utiliza las fuentes musicales Bravura Text y Petaluma Script (Copyright Steinberg Media Technologies GmbH), distribuidas bajo licencia SIL Open Font License 1.1 (OFL-1.1).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+                Text(
+                    tr("Esta aplicación utiliza las fuentes musicales Bravura Text y Petaluma Script (Copyright Steinberg Media Technologies GmbH), distribuidas bajo licencia SIL Open Font License 1.1 (OFL-1.1).", "This application uses the Bravura Text and Petaluma Script music fonts (Copyright Steinberg Media Technologies GmbH), distributed under the SIL Open Font License 1.1 (OFL-1.1)."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         }
     }
@@ -133,11 +174,11 @@ fun SettingsScreen(
         var fileName by remember { mutableStateOf("RaScore_Backup_$stamp.zip") }
         AlertDialog(
             onDismissRequest = { showBackupDialog = false },
-            title = { Text("Guardar copia de seguridad") },
+            title = { Text(tr("Guardar copia de seguridad", "Save backup")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Elige el nombre y dónde guardar la copia (.zip):", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(fileName, { fileName = it }, label = { Text("Nombre del archivo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(tr("Elige el nombre y dónde guardar la copia (.zip):", "Choose the filename and where to save the backup (.zip):"), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(fileName, { fileName = it }, label = { Text(tr("Nombre del archivo", "File name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = {
                             val finalName = fileName.trim().ifBlank { "RaScore_Backup_$stamp.zip" }
@@ -148,7 +189,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.Download, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Guardar en Descargas/RaScore")
+                        Text(tr("Guardar en Descargas/RaScore", "Save to Downloads/RaScore"))
                     }
                     OutlinedButton(
                         onClick = {
@@ -160,13 +201,13 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Elegir otra carpeta...")
+                        Text(tr("Elegir otra carpeta...", "Choose another folder..."))
                     }
                 }
             },
             confirmButton = {},
             dismissButton = {
-                TextButton({ showBackupDialog = false }) { Text("Cancelar") }
+                TextButton({ showBackupDialog = false }) { Text(tr("Cancelar", "Cancel")) }
             }
         )
     }
