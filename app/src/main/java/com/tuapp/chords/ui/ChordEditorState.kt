@@ -61,7 +61,6 @@ private data class ShiftedRhythmItem(
 
 private data class FlatBeatCell(
     val chord: ChordSymbol? = null,
-    val barStart: Boolean = false,
     val rhythmItems: List<ShiftedRhythmItem> = emptyList(),
     val repeatStart: Boolean = false,
     val doubleBarStart: Boolean = false,
@@ -243,8 +242,6 @@ object ChartEditorOps {
                 rhythmByCell[cellIdx].add(ShiftedRhythmItem(subFrac, mGrid, ann))
             }
 
-            // Al desplazar rejillas se limpian la doble barra inicial y final para evitar
-            // dobles barras sueltas en posiciones desplazadas o líneas partidas.
             val cleanDoubleBarStart = if (idx == 0) false else m.doubleBarStart
             val cleanFinalEnd = if (idx == song.measures.lastIndex) false else m.finalBarEnd
             val cleanDoubleBarEnd = if (idx == song.measures.lastIndex) false else m.doubleBarEnd
@@ -253,7 +250,6 @@ object ChartEditorOps {
                 cells.add(
                     FlatBeatCell(
                         chord = chordAt(m, s)?.chord,
-                        barStart = (s == 0 && idx > 0),
                         rhythmItems = rhythmByCell[s],
                         repeatStart = if (s == 0) m.repeatStart else false,
                         doubleBarStart = if (s == 0) cleanDoubleBarStart else false,
@@ -279,69 +275,51 @@ object ChartEditorOps {
     }
 
     /**
-     * Reconstruye la partitura en líneas de 16 cuadros (o maxCols * defSlotsPerBar):
-     * - Mueve acordes, barras de compás, textos, signos y rítmica a izquierda y derecha.
-     * - NO crea mini-compases vacíos a la izquierda al añadir.
-     * - NO crea mini-compases huérfanos de 1 cuadro a la derecha al borrar.
-     * - Quita la doble barra del principio y del final al desplazar.
+     * Reconstruye SIEMPRE compases uniformes (customCellCount = null):
+     * - Jamás crea mini-compases de 1 cuadro ni parte compases al final de línea.
+     * - Desplaza acordes, rítmica, textos, secciones, signos y repeticiones juntos.
+     * - Cura automáticamente canciones que antes tuvieran compases partidos (|1|1|1|1|).
+     * - Solo añade una línea nueva completa si el contenido sobrepasa el final.
      */
-    private fun rebuildWithMovingBarlines(
+    private fun rebuildUniform(
         song: ParsedSong,
         rawCells: MutableList<FlatBeatCell>,
         targetGlobalCursor: Int
     ): FullShiftResult {
         if (rawCells.isEmpty()) return FullShiftResult(song, EditorCursor(0, 0), emptyList(), emptyList())
         val barsPerLine = if (song.barsPerLine >= 8) 8 else 4
-        val defSlotsPerBar = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
-        val rowTargetCells = (barsPerLine * defSlotsPerBar).coerceAtLeast(4)
-
+        val defaultBarSlots = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(song.beatsPerMeasure, song.beatType)
         val lastContentIdx = rawCells.indexOfLast { it.hasAnyContent() }.coerceAtLeast(0)
-        val minLines = ((lastContentIdx + 1) + rowTargetCells - 1) / rowTargetCells
-        val targetTotalCells = (minLines.coerceAtLeast(1) * rowTargetCells)
-
-        val cells = rawCells.take(minOf(rawCells.size, targetTotalCells)).toMutableList()
-        if (cells.isNotEmpty()) cells[0] = cells[0].copy(barStart = false, doubleBarStart = false)
-
-        val padStart = cells.size
-        while (cells.size < targetTotalCells) {
-            val offsetFromPad = cells.size - padStart
-            val isNewPadBar = offsetFromPad > 0 && offsetFromPad % defSlotsPerBar == 0
-            cells.add(FlatBeatCell(barStart = isNewPadBar))
-        }
-
-        // Evitar mini-compás de 1 cuadro en el extremo derecho de cualquier línea
-        for (i in 1 until cells.size) {
-            val posInRow = i % rowTargetCells
-            if (posInRow == rowTargetCells - 1 && cells[i].barStart) {
-                cells[i] = cells[i].copy(barStart = false)
-            }
-        }
+        val minKeepCells = maxOf(lastContentIdx + 1, defaultBarSlots * barsPerLine)
 
         val newMeasures = mutableListOf<ParsedMeasure>()
         val newAnnotations = mutableListOf<MeasureAnnotationEntity>()
         val newGrids = mutableListOf<MeasureGridEntity>()
 
-        var curStart = 0
+        var cellCursor = 0
+        var runningTs = song.beatsPerMeasure to song.beatType
+        var curBarSlots = defaultBarSlots
         var outMeasureIdx = 0
         var outBeatSlot = 0
 
-        fun flushMeasure(fromIdx: Int, toIdxExclusive: Int) {
-            val sub = cells.subList(fromIdx, toIdxExclusive)
-            val cnt = sub.size
+        while (cellCursor < minKeepCells || newMeasures.size % barsPerLine != 0) {
             val mIdx = newMeasures.size
             val mNum = mIdx + 1
-            val startsNewSys = fromIdx > 0 && (fromIdx / rowTargetCells) != ((fromIdx - 1) / rowTargetCells)
 
-            if (targetGlobalCursor in fromIdx until toIdxExclusive) {
+            while (rawCells.size < cellCursor + curBarSlots) rawCells.add(FlatBeatCell())
+            val sub = rawCells.subList(cellCursor, cellCursor + curBarSlots)
+            val cnt = sub.size
+
+            if (targetGlobalCursor in cellCursor until (cellCursor + cnt)) {
                 outMeasureIdx = mIdx
-                outBeatSlot = targetGlobalCursor - fromIdx
+                outBeatSlot = targetGlobalCursor - cellCursor
             }
 
             val chords = mutableListOf<TimedChord>()
             var repStart = false; var dblStart = false; var rehearsal: String? = null
             var hasSegno = false; var hasCoda = false; var hasFermata = false
             var endingNum: String? = null; var endingRole = EndingSpanRole.NONE
-            var staffTxt: String? = null; var timeSig: Pair<Int, Int>? = null
+            var staffTxt: String? = null; var foundTs: Pair<Int, Int>? = null
             var repMode = MeasureRepeatMode.NONE
             var repEnd = false; var dblEnd = false; var finEnd = false
             var botTxt: String? = null; var repCountTxt: String? = null
@@ -358,7 +336,7 @@ object ChartEditorOps {
                 if (cell.hasFermata) hasFermata = true
                 if (endingNum == null && cell.endingNumber != null) { endingNum = cell.endingNumber; endingRole = cell.endingRole }
                 if (staffTxt == null && !cell.staffText.isNullOrBlank()) staffTxt = cell.staffText
-                if (timeSig == null && cell.timeSig != null) timeSig = cell.timeSig
+                if (foundTs == null && cell.timeSig != null) foundTs = cell.timeSig
                 if (repMode == MeasureRepeatMode.NONE && cell.repeatMode != MeasureRepeatMode.NONE) repMode = cell.repeatMode
                 if (cell.repeatEnd) repEnd = true
                 if (cell.doubleBarEnd) dblEnd = true
@@ -366,6 +344,13 @@ object ChartEditorOps {
                 if (!cell.bottomText.isNullOrBlank()) botTxt = cell.bottomText
                 if (!cell.repeatCountText.isNullOrBlank()) repCountTxt = cell.repeatCountText
             }
+
+            // Evitar indicaciones de compás duplicadas (ej: 4/4 dentro de 4/4)
+            val realTsChange = if (foundTs != null && foundTs != runningTs) {
+                runningTs = foundTs!!
+                curBarSlots = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(runningTs.first, runningTs.second)
+                foundTs
+            } else null
 
             if (measureRhythms.isNotEmpty()) {
                 val maxOrigGrid = measureRhythms.maxOf { it.second.origGrid }
@@ -393,7 +378,7 @@ object ChartEditorOps {
                     repeatCountText = repCountTxt,
                     staffText = staffTxt,
                     repeatMode = if (chords.isNotEmpty() && repMode != MeasureRepeatMode.NONE) MeasureRepeatMode.NONE else repMode,
-                    startsNewLine = startsNewSys,
+                    startsNewLine = mIdx > 0 && mIdx % barsPerLine == 0,
                     repeatStart = repStart,
                     repeatEnd = repEnd,
                     doubleBarStart = if (mIdx == 0) false else dblStart,
@@ -401,20 +386,12 @@ object ChartEditorOps {
                     finalBarEnd = finEnd,
                     endingNumber = endingNum,
                     endingRole = endingRole,
-                    timeSignatureChange = timeSig,
-                    customCellCount = if (cnt == defSlotsPerBar) null else cnt
+                    timeSignatureChange = realTsChange,
+                    customCellCount = null
                 )
             )
+            cellCursor += cnt
         }
-
-        for (i in 1 until cells.size) {
-            val crossesRow = (i / rowTargetCells) != ((i - 1) / rowTargetCells)
-            if (cells[i].barStart || crossesRow) {
-                flushMeasure(curStart, i)
-                curStart = i
-            }
-        }
-        flushMeasure(curStart, cells.size)
 
         return FullShiftResult(
             song = song.copy(measures = newMeasures),
@@ -434,11 +411,8 @@ object ChartEditorOps {
         val (cells, offsets) = flattenFull(song, annotations, grids)
         val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
         val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, (cells.size - 1).coerceAtLeast(0))
-
-        // Insertar sin poner barStart en g + 1: así NO crea un mini-compás a la izquierda;
-        // el compás actual se amplía y las barras siguientes se desplazan a la derecha.
-        cells.add(g, FlatBeatCell(barStart = false))
-        return rebuildWithMovingBarlines(song, cells, (g + 1).coerceAtMost(cells.lastIndex))
+        cells.add(g, FlatBeatCell())
+        return rebuildUniform(song, cells, (g + 1).coerceAtMost(cells.lastIndex))
     }
 
     fun deleteCellAndShiftLeftFull(
@@ -452,11 +426,9 @@ object ChartEditorOps {
         if (cells.size <= 1) return FullShiftResult(song, cursor, annotations, grids)
         val mIdx = cursor.measureIndex.coerceIn(0, song.measures.lastIndex)
         val g = (offsets[mIdx] + cursor.beatSlot).coerceIn(0, cells.lastIndex)
-        val removed = cells.removeAt(g)
-        if (removed.barStart && g > 0 && g < cells.size && !cells[g].barStart) {
-            cells[g] = cells[g].copy(barStart = true)
-        }
-        return rebuildWithMovingBarlines(song, cells, g.coerceIn(0, (cells.size - 1).coerceAtLeast(0)))
+        cells.removeAt(g)
+        cells.add(FlatBeatCell())
+        return rebuildUniform(song, cells, g.coerceIn(0, (cells.size - 1).coerceAtLeast(0)))
     }
 
     fun addMeasureBeforeFull(
@@ -470,9 +442,22 @@ object ChartEditorOps {
         val insertIdx = beforeIndex.coerceIn(0, list.size)
         val refTime = if (insertIdx == 0) song.measures.firstOrNull()?.timeSignatureChange else null
         list.add(insertIdx, ParsedMeasure(number = insertIdx + 1, chords = emptyList(), timeSignatureChange = refTime, customCellCount = null))
-        if (insertIdx == 0 && list.size > 1) list[1] = list[1].copy(timeSignatureChange = null)
+        if (insertIdx == 0 && list.size > 1) list[1] = list[1].copy(timeSignatureChange = null, doubleBarStart = false)
+        var runningTs = song.beatsPerMeasure to song.beatType
         val renumbered = list.mapIndexed { idx, m ->
-            m.copy(number = idx + 1, startsNewLine = idx > 0 && idx % barsPerLine == 0, customCellCount = null)
+            val ts = if (idx == 0) {
+                m.timeSignatureChange?.also { runningTs = it }
+            } else if (m.timeSignatureChange != null && m.timeSignatureChange != runningTs) {
+                runningTs = m.timeSignatureChange
+                m.timeSignatureChange
+            } else null
+            m.copy(
+                number = idx + 1,
+                startsNewLine = idx > 0 && idx % barsPerLine == 0,
+                timeSignatureChange = ts,
+                doubleBarStart = if (idx == 0) false else m.doubleBarStart,
+                customCellCount = null
+            )
         }
         val insertMeasureNum = insertIdx + 1
         val newAnns = annotations.map { a -> if (a.measureNumber >= insertMeasureNum) a.copy(measureNumber = a.measureNumber + 1) else a }
@@ -492,7 +477,14 @@ object ChartEditorOps {
         val idx = removeIndex.coerceIn(0, list.lastIndex)
         val removeNum = list[idx].number
         list.removeAt(idx)
-        val renumbered = list.mapIndexed { i, m -> m.copy(number = i + 1, startsNewLine = i > 0 && i % barsPerLine == 0, customCellCount = null) }
+        val renumbered = list.mapIndexed { i, m ->
+            m.copy(
+                number = i + 1,
+                startsNewLine = i > 0 && i % barsPerLine == 0,
+                doubleBarStart = if (i == 0) false else m.doubleBarStart,
+                customCellCount = null
+            )
+        }
         val newAnns = annotations.filterNot { it.measureNumber == removeNum }.map { a ->
             if (a.measureNumber > removeNum) a.copy(measureNumber = a.measureNumber - 1) else a
         }
