@@ -17,8 +17,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tuapp.chords.data.LocalIsSpanish
 import com.tuapp.chords.data.MeasureAnnotationEntity
 import com.tuapp.chords.data.MusicSymbolType
+import com.tuapp.chords.data.displayLabel
+import com.tuapp.chords.data.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,10 +40,10 @@ fun TransposeBottomSheet(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
-                    Text("Transportar a tonalidad", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Original: ${originalKey.label}  •  Actual: $activeKeyLabel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("Transportar a tonalidad", "Transpose to key"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("${tr("Original", "Original")}: ${originalKey.label}  •  ${tr("Actual", "Current")}: $activeKeyLabel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = onResetOriginal) { Text("Original") }
+                TextButton(onClick = onResetOriginal) { Text(tr("Original", "Original")) }
             }
             keys.chunked(4).forEach { rowKeys ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -77,6 +80,7 @@ fun AnnotationPickerSheet(
     onSaveAll: (slotCount: Int, items: List<MeasureAnnotationEntity>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isEs = LocalIsSpanish.current
     var slotCount by remember { mutableIntStateOf(currentSlotCount) }
     var selectedSlot by remember { mutableIntStateOf(initialSlotIndex.coerceIn(0, slotCount - 1)) }
     val draftSlots = remember {
@@ -97,12 +101,12 @@ fun AnnotationPickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Compás $measureNumber • Casilla ${selectedSlot + 1}/$slotCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${tr("Compás", "Bar")} $measureNumber • ${tr("Casilla", "Slot")} ${selectedSlot + 1}/$slotCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 IconButton(onClick = { draftSlots.remove(selectedSlot) }, enabled = currentDraft != null) {
-                    Icon(Icons.Default.Delete, "Borrar casilla", tint = if (currentDraft != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                    Icon(Icons.Default.Delete, tr("Borrar casilla", "Clear slot"), tint = if (currentDraft != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
                 }
             }
-            Text("Subdivisión del compás:", style = MaterialTheme.typography.labelLarge)
+            Text(tr("Subdivisión del compás:", "Bar subdivision:"), style = MaterialTheme.typography.labelLarge)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 subdivisionOptions.forEach { count ->
                     val active = slotCount == count
@@ -113,7 +117,7 @@ fun AnnotationPickerSheet(
                     ) { Text("$count", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
-            Text("Casillas del compás:", style = MaterialTheme.typography.labelLarge)
+            Text(tr("Casillas del compás:", "Slots in bar:"), style = MaterialTheme.typography.labelLarge)
             (0 until slotCount).toList().chunked(6).forEach { rowSlots ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowSlots.forEach { s ->
@@ -151,7 +155,7 @@ fun AnnotationPickerSheet(
                         ) {
                             Column(modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 RhythmGlyph(sym, MaterialTheme.colorScheme.onSurface, 22.sp, false, Modifier.size(28.dp))
-                                Text(sym.label, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(sym.displayLabel(isEs), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -162,13 +166,13 @@ fun AnnotationPickerSheet(
                 FilterChip(
                     selected = hasDot,
                     onClick = { val base = draftSlots[selectedSlot]?.symbol ?: MusicSymbolType.QUARTER_NOTE; draftSlots[selectedSlot] = DraftSlot(base, !hasDot, hasTie) },
-                    label = { Text("Con puntillo") }, leadingIcon = { Icon(Icons.Default.MusicNote, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(tr("Con puntillo", "Dotted")) }, leadingIcon = { Icon(Icons.Default.MusicNote, null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
                     selected = hasTie,
                     onClick = { val base = draftSlots[selectedSlot]?.symbol ?: MusicSymbolType.QUARTER_NOTE; draftSlots[selectedSlot] = DraftSlot(base, hasDot, !hasTie) },
-                    label = { Text("Con ligadura") }, modifier = Modifier.weight(1f)
+                    label = { Text(tr("Con ligadura", "Tied")) }, modifier = Modifier.weight(1f)
                 )
             }
             Button(
@@ -179,7 +183,7 @@ fun AnnotationPickerSheet(
                     onSaveAll(slotCount, result)
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Guardar", fontWeight = FontWeight.Bold) }
+            ) { Text(tr("Guardar", "Save"), fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -196,28 +200,28 @@ fun SongMetadataDialog(
     var bpmText by remember { mutableStateOf(initialTempo?.toString().orEmpty()) }
     var beatUnit by remember { mutableStateOf(initialBeatUnit) }
     var beatDot by remember { mutableStateOf(initialBeatDot) }
-    val units = listOf("quarter" to "Negra", "half" to "Blanca", "eighth" to "Corch.")
+    val units = listOf("quarter" to tr("Negra", "Quarter"), "half" to tr("Blanca", "Half"), "eighth" to tr("Corch.", "8th"))
 
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Editar datos de la partitura") },
+        onDismissRequest = onDismiss, title = { Text(tr("Editar datos de la partitura", "Edit chart details")) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, label = { Text("Título") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(composer, { composer = it }, label = { Text("Autor / Compositor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(title, { title = it }, label = { Text(tr("Título", "Title")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(composer, { composer = it }, label = { Text(tr("Autor / Compositor", "Composer")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(style, { style = it }, label = { Text("Estilo") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(style, { style = it }, label = { Text(tr("Estilo", "Style")) }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(bpmText, { bpmText = it.filter { c -> c.isDigit() }.take(3) }, label = { Text("BPM") }, singleLine = true, modifier = Modifier.width(90.dp))
                 }
-                Text("Figura del tempo", style = MaterialTheme.typography.labelMedium)
+                Text(tr("Figura del tempo", "Tempo note value"), style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     units.forEach { (key, lbl) -> FilterChip(selected = beatUnit == key, onClick = { beatUnit = key }, label = { Text(lbl) }) }
                 }
-                FilterChip(selected = beatDot, onClick = { beatDot = !beatDot }, label = { Text("Con puntillo") })
+                FilterChip(selected = beatDot, onClick = { beatDot = !beatDot }, label = { Text(tr("Con puntillo", "Dotted")) })
             }
         },
         confirmButton = {
-            Button(enabled = title.isNotBlank(), onClick = { onSave(title.trim(), composer.trim(), style.trim(), bpmText.toIntOrNull()?.takeIf { it in 30..320 }, beatUnit, beatDot) }) { Text("Guardar") }
+            Button(enabled = title.isNotBlank(), onClick = { onSave(title.trim(), composer.trim(), style.trim(), bpmText.toIntOrNull()?.takeIf { it in 30..320 }, beatUnit, beatDot) }) { Text(tr("Guardar", "Save")) }
         },
-        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } }
+        dismissButton = { TextButton(onDismiss) { Text(tr("Cancelar", "Cancel")) } }
     )
 }
