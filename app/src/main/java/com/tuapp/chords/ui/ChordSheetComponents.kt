@@ -1,5 +1,7 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,7 +44,7 @@ fun MeasureCell(
     isSelectedForCopy: Boolean = false,
     editBeatSlots: Int = 4, selectedBeatSlot: Int? = null,
     reserveTopSpace: Boolean, reserveAnnSpace: Boolean, reserveBottomSpace: Boolean,
-    barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, plainTopDp: Dp = 4.dp,
+    barHeightDp: Dp = 56.dp, topBandDp: Dp = 18.dp, marksBandDp: Dp = 17.dp, plainTopDp: Dp = 4.dp,
     bottomBandDp: Dp = 17.dp, plainBottomDp: Dp = 2.dp,
     transposeSemitones: Int, targetFifths: Int, sourceFifths: Int? = null,
     annotations: List<MeasureAnnotationEntity>,
@@ -55,13 +57,40 @@ fun MeasureCell(
     }
     val cellModifier = if (measure.repeatMode == MeasureRepeatMode.TWO_BAR_SECOND) modifier.zIndex(1f) else modifier
 
-    val hasTopBand = reserveTopSpace || reserveAnnSpace
-    val topBarOffsetDp = if (hasTopBand) topBandDp else plainTopDp
+    val marksHeightDp = if (reserveTopSpace) marksBandDp else 0.dp
+    val annHeightDp = if (reserveAnnSpace) topBandDp else 0.dp
+    val topBarOffsetDp = if (reserveTopSpace || reserveAnnSpace) marksHeightDp + annHeightDp else plainTopDp
     val bottomPadDp = if (reserveBottomSpace) bottomBandDp else plainBottomDp
     val totalCellHeightDp = topBarOffsetDp + barHeightDp + bottomPadDp
-    val hasTopMarks = measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || measure.hasFermata || !measure.staffText.isNullOrBlank()
+
+    val staffTextEntries = remember(measure.staffText) { ChartEditorOps.parseBeatTexts(measure.staffText) }
+    val legacyStaffText = remember(staffTextEntries) {
+        staffTextEntries.filter { it.beatSlot == null }.joinToString(" ") { it.text }.ifBlank { null }
+    }
+    val anchoredStaffTexts = remember(staffTextEntries) { staffTextEntries.filter { it.beatSlot != null } }
+
+    val bottomTextEntries = remember(measure.bottomText) { ChartEditorOps.parseBeatTexts(measure.bottomText) }
+    val legacyBottomText = remember(bottomTextEntries) {
+        bottomTextEntries.filter { it.beatSlot == null }.joinToString(" ") { it.text }.ifBlank { null }
+    }
+    val anchoredBottomTexts = remember(bottomTextEntries) { bottomTextEntries.filter { it.beatSlot != null } }
+
+    val hasLeftTopMarks = measure.rehearsalMark != null || measure.hasSegno || measure.hasCoda || measure.hasFermata || legacyStaffText != null
     val hasEndingBracket = measure.endingRole != EndingSpanRole.NONE && measure.endingNumber != null
     val hasEndingLabel = (measure.endingRole == EndingSpanRole.START || measure.endingRole == EndingSpanRole.SINGLE) && !measure.endingNumber.isNullOrBlank()
+
+    // Márgenes físicos SOLO por barras de compás (jamás desplazados por partes IN/A/B/C/V ni texto!)
+    val leftPad = when {
+        measure.repeatStart -> 20.dp
+        measure.doubleBarStart -> 10.dp
+        prevHasRepeatEnd -> 6.dp
+        else -> 4.dp
+    }
+    val rightPad = when {
+        measure.repeatEnd -> 18.dp
+        nextTimeSig != null -> 24.dp
+        else -> 5.dp
+    }
 
     Box(
         modifier = cellModifier
@@ -145,13 +174,40 @@ fun MeasureCell(
                 rightReserve += tsW + 4.dp.toPx()
             }
 
-            if (hasTopMarks) {
+            // Franja SUPERIOR exclusiva para partes IN/A/B/C/V, signos y texto (encima de la rítmica!)
+            val marksTopPx = 0f
+            val marksBotPx = if (reserveTopSpace) marksHeightDp.toPx() - 1.dp.toPx() else topY - 1.dp.toPx()
+            val innerL = leftPad.toPx()
+            val innerR = (size.width - rightPad.toPx()).coerceAtLeast(innerL + 8f)
+            val beatCellsCount = editBeatSlots.coerceAtLeast(1)
+            val beatSlotW = (innerR - innerL) / beatCellsCount
+
+            if (hasLeftTopMarks && reserveTopSpace) {
                 drawIntoCanvas { canvas ->
                     ChordRenderer.drawTopStrip(
-                        canvas.nativeCanvas, measure.rehearsalMark, measure.hasSegno, measure.hasCoda, measure.staffText,
-                        1.5.dp.toPx(), size.width - 2.dp.toPx(), (topY - topBandDp.toPx()).coerceAtLeast(0f), topY - 1.dp.toPx(),
+                        canvas.nativeCanvas, measure.rehearsalMark, measure.hasSegno, measure.hasCoda, legacyStaffText,
+                        1.5.dp.toPx(), size.width - 2.dp.toPx(), marksTopPx, marksBotPx,
                         chordTypeface, bravuraTypeface, chartInk.toArgb(), chartBg.toArgb(), accentColor.toArgb(), measure.hasFermata
                     )
+                }
+            }
+
+            // Textos superiores anclados a su rejilla exacta (@slot:texto)
+            if (anchoredStaffTexts.isNotEmpty() && reserveTopSpace) {
+                val stripH = (marksBotPx - marksTopPx).coerceAtLeast(10f)
+                drawIntoCanvas { canvas ->
+                    val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = chordTypeface
+                        textSize = (stripH * 0.80f).coerceAtLeast(9.5f)
+                        color = accentColor.toArgb()
+                    }
+                    anchoredStaffTexts.forEach { entry ->
+                        val sIdx = (entry.beatSlot ?: 0).coerceIn(0, beatCellsCount - 1)
+                        val startX = innerL + sIdx * beatSlotW + 1.dp.toPx()
+                        val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
+                        val baselineY = (marksTopPx + marksBotPx) / 2f - (tb.top + tb.bottom) / 2f
+                        canvas.nativeCanvas.drawText(entry.text, startX, baselineY, txtP)
+                    }
                 }
             }
 
@@ -215,49 +271,67 @@ fun MeasureCell(
                 }
             }
 
-            val bottomLabel = listOfNotNull(measure.bottomText?.takeIf { it.isNotBlank() }, measure.repeatCountText?.takeIf { it.isNotBlank() }).joinToString(" ").ifBlank { null }
-            if (bottomLabel != null) {
+            // Textos inferiores heredados (D.C. al Fine, 2x...)
+            val bottomLegacyLabel = listOfNotNull(legacyBottomText, measure.repeatCountText?.takeIf { it.isNotBlank() }).joinToString(" ").ifBlank { null }
+            if (bottomLegacyLabel != null) {
                 drawIntoCanvas { canvas ->
                     val anchorX = if (measure.repeatEnd) repeatEndOuterX else rightEdge - 2.dp.toPx()
-                    val textColor = if (!measure.bottomText.isNullOrBlank()) accentColor.toArgb() else chartInk.toArgb()
-                    ChordRenderer.drawBottomText(canvas.nativeCanvas, bottomLabel, 2.dp.toPx(), anchorX, bottomY + 1.dp.toPx(), size.height, chordTypeface, textColor)
+                    val textColor = if (legacyBottomText != null) accentColor.toArgb() else chartInk.toArgb()
+                    ChordRenderer.drawBottomText(canvas.nativeCanvas, bottomLegacyLabel, 2.dp.toPx(), anchorX, bottomY + 1.dp.toPx(), size.height, chordTypeface, textColor)
+                }
+            }
+
+            // Textos inferiores anclados a su rejilla exacta (@slot:texto)
+            if (anchoredBottomTexts.isNotEmpty() && reserveBottomSpace) {
+                val bandH = (size.height - (bottomY + 1.dp.toPx())).coerceAtLeast(10f)
+                drawIntoCanvas { canvas ->
+                    val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = chordTypeface
+                        textSize = (bandH * 0.84f).coerceAtLeast(9.5f)
+                        color = accentColor.toArgb()
+                    }
+                    anchoredBottomTexts.forEach { entry ->
+                        val sIdx = (entry.beatSlot ?: 0).coerceIn(0, beatCellsCount - 1)
+                        val startX = innerL + sIdx * beatSlotW + 1.dp.toPx()
+                        val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
+                        val baselineY = (bottomY + 1.dp.toPx() + size.height) / 2f - (tb.top + tb.bottom) / 2f
+                        canvas.nativeCanvas.drawText(entry.text, startX, baselineY, txtP)
+                    }
                 }
             }
         }
 
-        val leftPad = when {
-            hasTopMarks && reserveAnnSpace -> 22.dp; measure.repeatStart -> 20.dp; measure.doubleBarStart -> 10.dp; prevHasRepeatEnd -> 6.dp; else -> 4.dp
-        }
-        val rightPad = if (measure.repeatEnd) 18.dp else if (nextTimeSig != null) 24.dp else 5.dp
-
         Column(Modifier.fillMaxSize().padding(start = leftPad, end = rightPad, bottom = bottomPadDp)) {
-            if (reserveAnnSpace) {
-                val safeSlots = slotCount.coerceIn(2, 12)
-                Box(Modifier.fillMaxWidth().height(topBandDp)) {
-                    Row(Modifier.fillMaxSize()) {
-                        for (slot in 0 until safeSlots) {
-                            val ann = annotations.find { it.slotIndex == slot }
-                            Box(
-                                modifier = Modifier.weight(1f).fillMaxHeight().then(
-                                    if (isEditMode) Modifier.padding(0.5.dp).background(accentColor.copy(alpha = 0.22f), RoundedCornerShape(3.dp)).clickable { onSlotClick(slot) } else Modifier
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) { if (ann != null) RhythmGlyph(ann.symbolType, accentColor, 18.sp, ann.hasDot, Modifier.fillMaxSize()) }
+            if (reserveTopSpace || reserveAnnSpace) {
+                if (reserveTopSpace) Spacer(Modifier.height(marksHeightDp))
+                if (reserveAnnSpace) {
+                    val safeSlots = slotCount.coerceIn(2, 12)
+                    Box(Modifier.fillMaxWidth().height(annHeightDp)) {
+                        Row(Modifier.fillMaxSize()) {
+                            for (slot in 0 until safeSlots) {
+                                val ann = annotations.find { it.slotIndex == slot }
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxHeight().then(
+                                        if (isEditMode) Modifier.padding(0.5.dp).background(accentColor.copy(alpha = 0.22f), RoundedCornerShape(3.dp)).clickable { onSlotClick(slot) } else Modifier
+                                    ),
+                                    contentAlignment = Alignment.Center
+                                ) { if (ann != null) RhythmGlyph(ann.symbolType, accentColor, 18.sp, ann.hasDot, Modifier.fillMaxSize()) }
+                            }
                         }
-                    }
-                    Canvas(Modifier.fillMaxSize()) {
-                        val slotWidth = size.width / safeSlots.toFloat()
-                        annotations.filter { it.hasTieToNext && it.slotIndex < safeSlots }.forEach { ann ->
-                            val sx = (ann.slotIndex + 0.55f) * slotWidth
-                            val ex = ((ann.slotIndex + 1.45f) * slotWidth).coerceAtMost(size.width)
-                            val y = size.height * 0.90f
-                            val path = Path().apply { moveTo(sx, y); quadraticTo((sx + ex) / 2f, y + 4.dp.toPx(), ex, y) }
-                            drawPath(path, accentColor, style = Stroke(1.4.dp.toPx()))
+                        Canvas(Modifier.fillMaxSize()) {
+                            val slotWidth = size.width / safeSlots.toFloat()
+                            annotations.filter { it.hasTieToNext && it.slotIndex < safeSlots }.forEach { ann ->
+                                val sx = (ann.slotIndex + 0.55f) * slotWidth
+                                val ex = ((ann.slotIndex + 1.45f) * slotWidth).coerceAtMost(size.width)
+                                val y = size.height * 0.90f
+                                val path = Path().apply { moveTo(sx, y); quadraticTo((sx + ex) / 2f, y + 4.dp.toPx(), ex, y) }
+                                drawPath(path, accentColor, style = Stroke(1.4.dp.toPx()))
+                            }
                         }
                     }
                 }
             } else {
-                Spacer(Modifier.height(topBarOffsetDp))
+                Spacer(Modifier.height(plainTopDp))
             }
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
