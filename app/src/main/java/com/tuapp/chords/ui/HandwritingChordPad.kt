@@ -54,12 +54,12 @@ import kotlin.coroutines.resume
 private data class TimedPoint(val offset: Offset, val timeMs: Long)
 private typealias TimedStroke = List<TimedPoint>
 
-private data class ParsedLeftPart(
+private enum class InkPadZone { ROOT, BASS, TENSION, QUALITY }
+
+private data class ParsedNotePart(
     val isNoChord: Boolean = false,
-    val rootStep: String = "",
-    val rootAlter: Int = 0,
-    val bassStep: String? = null,
-    val bassAlter: Int = 0
+    val step: String = "",
+    val alter: Int = 0
 )
 
 private sealed interface PadCandidate {
@@ -127,8 +127,12 @@ fun HandwritingChordPad(
         }.onFailure { if (!isDisposed) modelStatus = "Error al iniciar ML Kit" }
     }
 
-    val strokes = remember { mutableStateListOf<TimedStroke>() }
+    val rootStrokes = remember { mutableStateListOf<TimedStroke>() }
+    val bassStrokes = remember { mutableStateListOf<TimedStroke>() }
+    val tensionStrokes = remember { mutableStateListOf<TimedStroke>() }
+    val qualityStrokes = remember { mutableStateListOf<TimedStroke>() }
     val activePoints = remember { mutableStateListOf<TimedPoint>() }
+    var activeZone by remember { mutableStateOf(InkPadZone.ROOT) }
     var strokeRev by remember { mutableIntStateOf(0) }
     var candidates by remember { mutableStateOf<List<PadCandidate>>(emptyList()) }
     var selectedCandidate by remember { mutableStateOf<PadCandidate?>(null) }
@@ -137,48 +141,54 @@ fun HandwritingChordPad(
     var canvasW by remember { mutableIntStateOf(0) }
     var canvasH by remember { mutableIntStateOf(0) }
 
-    fun clearInk() {
-        strokes.clear(); activePoints.clear(); candidates = emptyList(); selectedCandidate = null; zoneHint = ""; strokeRev++
+    fun clearAllInk() {
+        rootStrokes.clear(); bassStrokes.clear(); tensionStrokes.clear(); qualityStrokes.clear()
+        activePoints.clear(); candidates = emptyList(); selectedCandidate = null; zoneHint = ""; strokeRev++
     }
 
-    LaunchedEffect(cursor) { clearInk() }
+    fun clearZone(zone: InkPadZone) {
+        when (zone) {
+            InkPadZone.ROOT -> rootStrokes.clear()
+            InkPadZone.BASS -> bassStrokes.clear()
+            InkPadZone.TENSION -> tensionStrokes.clear()
+            InkPadZone.QUALITY -> qualityStrokes.clear()
+        }
+        strokeRev++
+    }
+
+    LaunchedEffect(cursor) { clearAllInk() }
 
     LaunchedEffect(strokeRev, modelReady, canvasW, canvasH) {
         val rec = recognizer ?: return@LaunchedEffect
         if (!modelReady || isDisposed || canvasW < 20 || canvasH < 20) return@LaunchedEffect
-        val snap = strokes.toList().filter { it.isNotEmpty() }
-        if (snap.isEmpty()) { candidates = emptyList(); selectedCandidate = null; zoneHint = ""; return@LaunchedEffect }
+        val rSnap = rootStrokes.toList().filter { it.isNotEmpty() }
+        val bSnap = bassStrokes.toList().filter { it.isNotEmpty() }
+        val tSnap = tensionStrokes.toList().filter { it.isNotEmpty() }
+        val qSnap = qualityStrokes.toList().filter { it.isNotEmpty() }
+        if (rSnap.isEmpty() && bSnap.isEmpty() && tSnap.isEmpty() && qSnap.isEmpty()) {
+            candidates = emptyList(); selectedCandidate = null; zoneHint = ""; return@LaunchedEffect
+        }
         delay(260L)
         if (isDisposed) return@LaunchedEffect
 
         val midX = canvasW * 0.50f
-        val midY = canvasH * 0.50f
+        val leftSplitY = canvasH * 0.67f
+        val rightSplitY = canvasH * 0.50f
 
-        val leftStrokes = mutableListOf<TimedStroke>()
-        val tensionStrokes = mutableListOf<TimedStroke>()
-        val qualityStrokes = mutableListOf<TimedStroke>()
-
-        snap.forEach { s ->
-            val cx = s.map { it.offset.x }.average().toFloat()
-            val cy = s.map { it.offset.y }.average().toFloat()
-            when {
-                cx < midX -> leftStrokes.add(s)
-                cy < midY -> tensionStrokes.add(s)
-                else -> qualityStrokes.add(s)
-            }
-        }
-
-        val leftRaw = if (leftStrokes.isNotEmpty()) recognizeZone(rec, leftStrokes, midX, canvasH.toFloat()) else emptyList()
-        val tensRaw = if (tensionStrokes.isNotEmpty()) recognizeZone(rec, tensionStrokes, canvasW - midX, midY) else emptyList()
-        val qualRaw = if (qualityStrokes.isNotEmpty()) recognizeZone(rec, qualityStrokes, canvasW - midX, canvasH - midY) else emptyList()
+        val rootRaw = if (rSnap.isNotEmpty()) recognizeZone(rec, rSnap, midX, leftSplitY) else emptyList()
+        val bassRaw = if (bSnap.isNotEmpty()) recognizeZone(rec, bSnap, midX, canvasH - leftSplitY) else emptyList()
+        val tensRaw = if (tSnap.isNotEmpty()) recognizeZone(rec, tSnap, canvasW - midX, rightSplitY) else emptyList()
+        val qualRaw = if (qSnap.isNotEmpty()) recognizeZone(rec, qSnap, canvasW - midX, canvasH - rightSplitY) else emptyList()
         if (isDisposed) return@LaunchedEffect
 
-        val leftMatches = ZoneWhitelist.parseLeftCandidates(leftRaw)
-        val qualMatch = ZoneWhitelist.parseQuality(qualRaw, qualityStrokes)
-        val tensMatches = ZoneWhitelist.parseTensionCandidates(tensRaw, tensionStrokes)
+        val rootMatches = PadZoneWhitelist.parseNoteCandidates(rootRaw, allowNoChord = true, stripLeadingSlash = false)
+        val bassMatches = PadZoneWhitelist.parseNoteCandidates(bassRaw, allowNoChord = false, stripLeadingSlash = true)
+        val qualMatch = PadZoneWhitelist.parseQuality(qualRaw, qSnap)
+        val tensMatches = PadZoneWhitelist.parseTensionCandidates(tensRaw, tSnap)
 
         zoneHint = buildString {
-            if (leftRaw.isNotEmpty() && leftMatches.isEmpty()) append("Izq:${leftRaw.first()} ")
+            if (rootRaw.isNotEmpty() && rootMatches.isEmpty()) append("Raíz:${rootRaw.first()} ")
+            if (bassRaw.isNotEmpty() && bassMatches.isEmpty()) append("Bajo:${bassRaw.first()} ")
             if (qualRaw.isNotEmpty() && qualMatch.isEmpty()) append("Tipo:${qualRaw.first()} ")
             if (tensRaw.isNotEmpty() && tensMatches.isEmpty()) append("Tens:${tensRaw.first()}")
         }.trim()
@@ -186,16 +196,19 @@ fun HandwritingChordPad(
         val combined = mutableListOf<PadCandidate>()
         val seen = mutableSetOf<String>()
 
-        if (leftMatches.any { it.isNoChord }) {
+        if (rootMatches.any { it.isNoChord }) {
             combined.add(PadCandidate.NoChord); seen.add("N.C.")
         }
 
-        val roots = leftMatches.filterNot { it.isNoChord }
+        val roots = rootMatches.filterNot { it.isNoChord }
+        val bassFirst = bassMatches.firstOrNull()
         val tensList = if (tensMatches.isEmpty()) listOf("") else tensMatches.take(3)
-        for (l in roots.take(3)) {
+        for (r in roots.take(3)) {
             for (t in tensList) {
-                val mergedQ = ZoneWhitelist.mergeQualityAndTension(qualMatch, t)
-                val cand = PadCandidate.Chord(ChordSymbol(l.rootStep, l.rootAlter, mergedQ, l.bassStep, l.bassAlter))
+                val mergedQ = PadZoneWhitelist.mergeQualityAndTension(qualMatch, t)
+                val cand = PadCandidate.Chord(
+                    ChordSymbol(r.step, r.alter, mergedQ, bassFirst?.step, bassFirst?.alter ?: 0)
+                )
                 if (seen.add(cand.label())) combined.add(cand)
                 if (combined.size >= 5) break
             }
@@ -235,21 +248,21 @@ fun HandwritingChordPad(
                 PadSideButton("Salir", Icons.Default.Close, Color(0xFF4A2525), Modifier.weight(1f)) { onExitHandwriting() }
                 PadSideButton("Desh.", Icons.AutoMirrored.Filled.Undo, if (canUndo) btnBg else btnBg.copy(alpha = 0.4f), Modifier.weight(1f), canUndo) { onUndo() }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearInk(); onMoveCursor(-1) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearAllInk(); onMoveCursor(-1) }, contentAlignment = Alignment.Center) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Anterior", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearInk(); onMoveCursor(1) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearAllInk(); onMoveCursor(1) }, contentAlignment = Alignment.Center) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "Siguiente", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { showTensionSheet = true }, contentAlignment = Alignment.Center) {
                     C7b9ChordLabel(Color.White)
                 }
-                PadSideButton("Borrar", Icons.Default.Delete, btnBg, Modifier.weight(1f)) { clearInk() }
+                PadSideButton("Todo", Icons.Default.Delete, btnBg, Modifier.weight(1f)) { clearAllInk() }
                 PadSideButton("Poner", Icons.Default.Check, orange, Modifier.weight(1.1f), enabled = selectedCandidate != null) {
                     when (val c = selectedCandidate) {
-                        PadCandidate.NoChord -> { onCommitChord(null); clearInk(); onMoveCursor(1) }
-                        is PadCandidate.Chord -> { onCommitChord(c.symbol); clearInk(); onMoveCursor(1) }
+                        PadCandidate.NoChord -> { onCommitChord(null); clearAllInk(); onMoveCursor(1) }
+                        is PadCandidate.Chord -> { onCommitChord(c.symbol); clearAllInk(); onMoveCursor(1) }
                         null -> {}
                     }
                 }
@@ -258,14 +271,10 @@ fun HandwritingChordPad(
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(color = zoneBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val preview = selectedCandidate?.label() ?: if (zoneHint.isNotBlank()) "No válido ($zoneHint)" else "Dibuja en las 3 zonas"
+                        val preview = selectedCandidate?.label() ?: if (zoneHint.isNotBlank()) "No válido ($zoneHint)" else "Dibuja en las zonas"
                         Text("C.${cursor.measureIndex + 1}·P.${cursor.beatSlot + 1} → $preview", fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
                             color = if (selectedCandidate != null) Color(0xFFFFD54F) else Color(0xFFA8A8B2),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (strokes.isNotEmpty()) {
-                            Text("↩", fontSize = 13.sp, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(btnBg)
-                                .clickable { strokes.removeAt(strokes.lastIndex); strokeRev++ }.padding(horizontal = 7.dp, vertical = 2.dp))
-                        }
                     }
                 }
 
@@ -281,6 +290,7 @@ fun HandwritingChordPad(
                     }
                 }
 
+                // Lienzo de 4 zonas con líneas de puntos y botón borrar individual en cada casilla
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(zoneBg)
                         .border(1.5.dp, orange.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
@@ -288,6 +298,13 @@ fun HandwritingChordPad(
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset ->
+                                    val midX = canvasW * 0.50f
+                                    activeZone = when {
+                                        offset.x < midX && offset.y < canvasH * 0.67f -> InkPadZone.ROOT
+                                        offset.x < midX -> InkPadZone.BASS
+                                        offset.y < canvasH * 0.50f -> InkPadZone.TENSION
+                                        else -> InkPadZone.QUALITY
+                                    }
                                     activePoints.clear()
                                     activePoints.add(TimedPoint(offset, System.currentTimeMillis()))
                                 },
@@ -297,7 +314,15 @@ fun HandwritingChordPad(
                                 },
                                 onDragEnd = {
                                     if (activePoints.isNotEmpty()) {
-                                        strokes.add(activePoints.toList()); activePoints.clear(); strokeRev++
+                                        val s = activePoints.toList()
+                                        when (activeZone) {
+                                            InkPadZone.ROOT -> rootStrokes.add(s)
+                                            InkPadZone.BASS -> bassStrokes.add(s)
+                                            InkPadZone.TENSION -> tensionStrokes.add(s)
+                                            InkPadZone.QUALITY -> qualityStrokes.add(s)
+                                        }
+                                        activePoints.clear()
+                                        strokeRev++
                                     }
                                 },
                                 onDragCancel = { activePoints.clear() }
@@ -305,16 +330,15 @@ fun HandwritingChordPad(
                         }
                 ) {
                     Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(6.dp)) {
-                            Text("Raíz · # b ♮ · /Bajo\nA–G · x = N.C.", fontSize = 9.5.sp, color = Color(0xFF6F6F80), lineHeight = 12.sp)
-                        }
+                        // Columna izquierda: 2/3 arriba Raíz, 1/3 abajo Bajo
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            Box(Modifier.weight(1f).fillMaxWidth().padding(6.dp)) {
-                                Text("Tensiones\n7 · Δ · add9 · b9 · #11", fontSize = 9.5.sp, color = Color(0xFF6F8CA8), lineHeight = 12.sp)
-                            }
-                            Box(Modifier.weight(1f).fillMaxWidth().padding(6.dp)) {
-                                Text("Tipo acorde\n- · + · ° · ø · sus2 · sus4", fontSize = 9.5.sp, color = Color(0xFFA8965E), lineHeight = 12.sp)
-                            }
+                            ZoneHeaderOverlay("Raíz (A–G, # b ♮, x)", Color(0xFF808095), rootStrokes.isNotEmpty(), Modifier.weight(0.67f).fillMaxWidth()) { clearZone(InkPadZone.ROOT) }
+                            ZoneHeaderOverlay("Bajo (opc.)", Color(0xFF9C7B7B), bassStrokes.isNotEmpty(), Modifier.weight(0.33f).fillMaxWidth()) { clearZone(InkPadZone.BASS) }
+                        }
+                        // Columna derecha: 1/2 arriba Tensiones, 1/2 abajo Tipo
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            ZoneHeaderOverlay("Tensiones (7, Δ, b9...)", Color(0xFF7B9AB8), tensionStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.TENSION) }
+                            ZoneHeaderOverlay("Tipo (- + ° ø sus2/4)", Color(0xFFB5A068), qualityStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.QUALITY) }
                         }
                     }
 
@@ -331,8 +355,12 @@ fun HandwritingChordPad(
 
                     Canvas(Modifier.fillMaxSize()) {
                         val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                        val guideColor = Color(0xFF6A6A7C).copy(alpha = 0.70f)
+                        val guideColor = Color(0xFF6A6A7C).copy(alpha = 0.72f)
+                        // Línea vertical central
                         drawLine(guideColor, Offset(size.width * 0.50f, 0f), Offset(size.width * 0.50f, size.height), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
+                        // Línea horizontal izquierda (2/3 arriba raíz, 1/3 abajo bajo)
+                        drawLine(guideColor, Offset(0f, size.height * 0.67f), Offset(size.width * 0.50f, size.height * 0.67f), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
+                        // Línea horizontal derecha (1/2 arriba tensiones, 1/2 abajo tipo)
                         drawLine(guideColor, Offset(size.width * 0.50f, size.height * 0.50f), Offset(size.width, size.height * 0.50f), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
 
                         val inkStyle = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -341,22 +369,22 @@ fun HandwritingChordPad(
                             val path = Path().apply { moveTo(pts.first().offset.x, pts.first().offset.y); for (i in 1 until pts.size) lineTo(pts[i].offset.x, pts[i].offset.y) }
                             drawPath(path, Color.White, style = inkStyle)
                         }
-                        strokes.forEach { drawStroke(it) }
+                        rootStrokes.forEach { drawStroke(it) }
+                        bassStrokes.forEach { drawStroke(it) }
+                        tensionStrokes.forEach { drawStroke(it) }
+                        qualityStrokes.forEach { drawStroke(it) }
                         if (activePoints.isNotEmpty()) drawStroke(activePoints)
                     }
                 }
 
-                // Si el acorde tiene bajo (p.ej. C/E), la alteración se aplica al bajo (C/E#)
+                // Filas rápidas: alteraciones (aplican al bajo si existe!) y 7/tipos siempre visibles
                 Row(Modifier.height(27.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf("♯" to 1, "♭" to -1, "♮" to 0, "𝄪" to 2, "𝄫" to -2).forEach { (sym, alt) ->
                         Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
                             .clickable {
                                 modifyCurrentChord {
-                                    if (it.bassStep != null) {
-                                        it.copy(bassAlter = if (it.bassAlter == alt) 0 else alt)
-                                    } else {
-                                        it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt)
-                                    }
+                                    if (it.bassStep != null) it.copy(bassAlter = if (it.bassAlter == alt) 0 else alt)
+                                    else it.copy(rootAlter = if (it.rootAlter == alt) 0 else alt)
                                 }
                             }, contentAlignment = Alignment.Center) {
                             Text(sym, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -398,7 +426,7 @@ fun HandwritingChordPad(
                         rowT.forEach { q ->
                             OutlinedButton({
                                 val base = (selectedCandidate as? PadCandidate.Chord)?.symbol
-                                if (base != null) { onCommitChord(base.copy(qualityText = q)); clearInk() }
+                                if (base != null) { onCommitChord(base.copy(qualityText = q)); clearAllInk() }
                                 else { onSetTensionDirectly(q) }
                                 showTensionSheet = false
                             }, Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
@@ -408,6 +436,28 @@ fun HandwritingChordPad(
                         repeat(5 - rowT.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoneHeaderOverlay(
+    label: String,
+    labelColor: Color,
+    hasStrokes: Boolean,
+    modifier: Modifier = Modifier,
+    onClearZone: () -> Unit
+) {
+    Box(modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Text(label, fontSize = 9.sp, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart).padding(end = 22.dp))
+        if (hasStrokes) {
+            Box(
+                Modifier.align(Alignment.TopEnd).size(20.dp).clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xCC4A2525)).clickable { onClearZone() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Close, "Borrar casilla", tint = Color.White, modifier = Modifier.size(12.dp))
             }
         }
     }
@@ -463,8 +513,8 @@ private fun PadSideButton(
     }
 }
 
-private object ZoneWhitelist {
-    private val leftRegex = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭♮]?)(?:/([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭]?))?$")
+private object PadZoneWhitelist {
+    private val noteRegex = Regex("^([A-Ga-g])(##|bb|𝄪|𝄫|[#b♯♭♮]?)$")
     private val validTensions = setOf(
         "7", "Δ", "Δ7", "Δ9", "Δ13", "Δ7#11", "Δ7b5", "Δ7#5", "Δ7#9", "Δ9#11", "Δ13#11",
         "6", "6/9", "5", "9", "11", "13",
@@ -475,24 +525,23 @@ private object ZoneWhitelist {
         "7sus2", "7sus4", "9sus4", "13sus4", "7b9sus4", "7b9b13sus4", "7add3sus4"
     )
 
-    fun parseLeftCandidates(raws: List<String>): List<ParsedLeftPart> {
-        val out = mutableListOf<ParsedLeftPart>()
+    fun parseNoteCandidates(raws: List<String>, allowNoChord: Boolean, stripLeadingSlash: Boolean): List<ParsedNotePart> {
+        val out = mutableListOf<ParsedNotePart>()
         val seen = mutableSetOf<String>()
         for (raw in raws) {
-            val t = raw.replace(" ", "").replace("♯", "#").replace("♭", "b").trim()
+            var t = raw.replace(" ", "").replace("♯", "#").replace("♭", "b").trim()
+            if (stripLeadingSlash) t = t.removePrefix("/")
             if (t.isEmpty()) continue
-            if (t.equals("x", true) || t.equals("nc", true) || t.equals("n.c.", true)) {
-                if (seen.add("NC")) out.add(ParsedLeftPart(isNoChord = true))
+            if (allowNoChord && (t.equals("x", true) || t.equals("nc", true) || t.equals("n.c.", true))) {
+                if (seen.add("NC")) out.add(ParsedNotePart(isNoChord = true))
                 continue
             }
             val cleaned = if (t == "6") "G" else t
-            val m = leftRegex.find(cleaned) ?: continue
-            val root = m.groupValues[1].uppercase()
-            val rAlt = parseAlter(m.groupValues[2])
-            val bass = m.groupValues[3].takeIf { it.isNotEmpty() }?.uppercase()
-            val bAlt = if (bass != null) parseAlter(m.groupValues[4]) else 0
-            val key = "$root$rAlt/$bass$bAlt"
-            if (seen.add(key)) out.add(ParsedLeftPart(false, root, rAlt, bass, bAlt))
+            val m = noteRegex.find(cleaned) ?: continue
+            val step = m.groupValues[1].uppercase()
+            val alt = parseAlter(m.groupValues[2])
+            val key = "$step$alt"
+            if (seen.add(key)) out.add(ParsedNotePart(false, step, alt))
         }
         return out
     }
