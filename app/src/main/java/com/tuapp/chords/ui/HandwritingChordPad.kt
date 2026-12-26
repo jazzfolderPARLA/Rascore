@@ -45,6 +45,9 @@ import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognizerOption
 import com.google.mlkit.vision.digitalink.recognition.Ink
 import com.google.mlkit.vision.digitalink.recognition.RecognitionContext
 import com.google.mlkit.vision.digitalink.recognition.WritingArea
+import com.tuapp.chords.data.LocalIsSpanish
+import com.tuapp.chords.data.tr
+import com.tuapp.chords.data.trS
 import com.tuapp.chords.parser.ChordSymbol
 import com.tuapp.chords.parser.ChordTransposer
 import kotlinx.coroutines.delay
@@ -78,6 +81,7 @@ fun HandwritingChordPad(
     onMoveCursor: (Int) -> Unit, onCommitChord: (ChordSymbol?) -> Unit,
     onSetTensionDirectly: (String) -> Unit, modifier: Modifier = Modifier
 ) {
+    val latestIsEs by rememberUpdatedState(LocalIsSpanish.current)
     val orange = Color(0xFFE66000); val panelBg = Color(0xFF16161D)
     val zoneBg = Color(0xFF22222D); val btnBg = Color(0xFF2D2D3A)
 
@@ -104,27 +108,35 @@ fun HandwritingChordPad(
     }
 
     var modelReady by remember { mutableStateOf(false) }
-    var modelStatus by remember { mutableStateOf("Comprobando modelo...") }
+    var modelStatus by remember { mutableStateOf("") }
+    var modelError by remember { mutableStateOf(false) }
     var downloadRetry by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(model, downloadRetry) {
-        val m = model ?: run { modelStatus = "Modelo de escritura no disponible"; return@LaunchedEffect }
+        val es = latestIsEs
+        val m = model ?: run {
+            modelError = true
+            modelStatus = trS(es, "Modelo de escritura no disponible", "Handwriting model unavailable")
+            return@LaunchedEffect
+        }
+        modelError = false
+        modelStatus = trS(es, "Comprobando modelo...", "Checking model...")
         runCatching {
             val mgr = RemoteModelManager.getInstance()
             mgr.isModelDownloaded(m)
                 .addOnSuccessListener { downloaded ->
                     if (isDisposed) return@addOnSuccessListener
                     if (downloaded) {
-                        modelReady = true; modelStatus = ""
+                        modelReady = true; modelStatus = ""; modelError = false
                     } else {
-                        modelStatus = "Descargando modelo escritura (solo 1ª vez)..."
+                        modelStatus = trS(latestIsEs, "Descargando modelo escritura (solo 1ª vez)...", "Downloading handwriting model (1st time only)...")
                         mgr.download(m, DownloadConditions.Builder().build())
-                            .addOnSuccessListener { if (!isDisposed) { modelReady = true; modelStatus = "" } }
-                            .addOnFailureListener { if (!isDisposed) modelStatus = "Sin conexión para descargar modelo" }
+                            .addOnSuccessListener { if (!isDisposed) { modelReady = true; modelStatus = ""; modelError = false } }
+                            .addOnFailureListener { if (!isDisposed) { modelError = true; modelStatus = trS(latestIsEs, "Sin conexión para descargar modelo", "No connection to download model") } }
                     }
                 }
-                .addOnFailureListener { if (!isDisposed) modelStatus = "Error al comprobar modelo" }
-        }.onFailure { if (!isDisposed) modelStatus = "Error al iniciar ML Kit" }
+                .addOnFailureListener { if (!isDisposed) { modelError = true; modelStatus = trS(latestIsEs, "Error al comprobar modelo", "Error checking model") } }
+        }.onFailure { if (!isDisposed) { modelError = true; modelStatus = trS(latestIsEs, "Error al iniciar ML Kit", "Error starting ML Kit") } }
     }
 
     val rootStrokes = remember { mutableStateListOf<TimedStroke>() }
@@ -186,11 +198,12 @@ fun HandwritingChordPad(
         val qualMatch = PadZoneWhitelist.parseQuality(qualRaw, qSnap)
         val tensMatches = PadZoneWhitelist.parseTensionCandidates(tensRaw, tSnap)
 
+        val es = latestIsEs
         zoneHint = buildString {
-            if (rootRaw.isNotEmpty() && rootMatches.isEmpty()) append("Raíz:${rootRaw.first()} ")
-            if (bassRaw.isNotEmpty() && bassMatches.isEmpty()) append("Bajo:${bassRaw.first()} ")
-            if (qualRaw.isNotEmpty() && qualMatch.isEmpty()) append("Tipo:${qualRaw.first()} ")
-            if (tensRaw.isNotEmpty() && tensMatches.isEmpty()) append("Tens:${tensRaw.first()}")
+            if (rootRaw.isNotEmpty() && rootMatches.isEmpty()) append("${trS(es, "Raíz", "Root")}:${rootRaw.first()} ")
+            if (bassRaw.isNotEmpty() && bassMatches.isEmpty()) append("${trS(es, "Bajo", "Bass")}:${bassRaw.first()} ")
+            if (qualRaw.isNotEmpty() && qualMatch.isEmpty()) append("${trS(es, "Tipo", "Type")}:${qualRaw.first()} ")
+            if (tensRaw.isNotEmpty() && tensMatches.isEmpty()) append("${trS(es, "Tens", "Tens")}:${tensRaw.first()}")
         }.trim()
 
         val combined = mutableListOf<PadCandidate>()
@@ -245,21 +258,21 @@ fun HandwritingChordPad(
     Surface(color = panelBg, contentColor = Color.White, shadowElevation = 14.dp, modifier = modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxSize().navigationBarsPadding().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.width(72.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                PadSideButton("Salir", Icons.Default.Close, Color(0xFF4A2525), Modifier.weight(1f)) { onExitHandwriting() }
-                PadSideButton("Desh.", Icons.AutoMirrored.Filled.Undo, if (canUndo) btnBg else btnBg.copy(alpha = 0.4f), Modifier.weight(1f), canUndo) { onUndo() }
+                PadSideButton(tr("Salir", "Exit"), Icons.Default.Close, Color(0xFF4A2525), Modifier.weight(1f)) { onExitHandwriting() }
+                PadSideButton(tr("Desh.", "Undo"), Icons.AutoMirrored.Filled.Undo, if (canUndo) btnBg else btnBg.copy(alpha = 0.4f), Modifier.weight(1f), canUndo) { onUndo() }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearAllInk(); onMoveCursor(-1) }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Anterior", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Anterior", "Prev"), tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { clearAllInk(); onMoveCursor(1) }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Siguiente", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, tr("Siguiente", "Next"), tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(btnBg).clickable { showTensionSheet = true }, contentAlignment = Alignment.Center) {
                     C7b9ChordLabel(Color.White)
                 }
-                PadSideButton("Todo", Icons.Default.Delete, btnBg, Modifier.weight(1f)) { clearAllInk() }
-                PadSideButton("Poner", Icons.Default.Check, orange, Modifier.weight(1.1f), enabled = selectedCandidate != null) {
+                PadSideButton(tr("Todo", "All"), Icons.Default.Delete, btnBg, Modifier.weight(1f)) { clearAllInk() }
+                PadSideButton(tr("Poner", "Set"), Icons.Default.Check, orange, Modifier.weight(1.1f), enabled = selectedCandidate != null) {
                     when (val c = selectedCandidate) {
                         PadCandidate.NoChord -> { onCommitChord(null); clearAllInk(); onMoveCursor(1) }
                         is PadCandidate.Chord -> { onCommitChord(c.symbol); clearAllInk(); onMoveCursor(1) }
@@ -271,8 +284,8 @@ fun HandwritingChordPad(
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(color = zoneBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val preview = selectedCandidate?.label() ?: if (zoneHint.isNotBlank()) "No válido ($zoneHint)" else "Dibuja en las zonas"
-                        Text("C.${cursor.measureIndex + 1}·P.${cursor.beatSlot + 1} → $preview", fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+                        val preview = selectedCandidate?.label() ?: if (zoneHint.isNotBlank()) "${tr("No válido", "Invalid")} ($zoneHint)" else tr("Dibuja en las zonas", "Write in the zones")
+                        Text("${tr("C.", "B.")}${cursor.measureIndex + 1}·${tr("P.", "Bt.")}${cursor.beatSlot + 1} → $preview", fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
                             color = if (selectedCandidate != null) Color(0xFFFFD54F) else Color(0xFFA8A8B2),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
@@ -290,7 +303,6 @@ fun HandwritingChordPad(
                     }
                 }
 
-                // Lienzo de 4 zonas con líneas de puntos y botón borrar individual en cada casilla
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(zoneBg)
                         .border(1.5.dp, orange.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
@@ -330,15 +342,13 @@ fun HandwritingChordPad(
                         }
                 ) {
                     Row(Modifier.fillMaxSize()) {
-                        // Columna izquierda: 2/3 arriba Raíz, 1/3 abajo Bajo
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            ZoneHeaderOverlay("Raíz (A–G, # b ♮, x)", Color(0xFF808095), rootStrokes.isNotEmpty(), Modifier.weight(0.67f).fillMaxWidth()) { clearZone(InkPadZone.ROOT) }
-                            ZoneHeaderOverlay("Bajo (opc.)", Color(0xFF9C7B7B), bassStrokes.isNotEmpty(), Modifier.weight(0.33f).fillMaxWidth()) { clearZone(InkPadZone.BASS) }
+                            ZoneHeaderOverlay(tr("Raíz (A–G, # b ♮, x)", "Root (A–G, # b ♮, x)"), Color(0xFF808095), rootStrokes.isNotEmpty(), Modifier.weight(0.67f).fillMaxWidth()) { clearZone(InkPadZone.ROOT) }
+                            ZoneHeaderOverlay(tr("Bajo (opc.)", "Bass (opt.)"), Color(0xFF9C7B7B), bassStrokes.isNotEmpty(), Modifier.weight(0.33f).fillMaxWidth()) { clearZone(InkPadZone.BASS) }
                         }
-                        // Columna derecha: 1/2 arriba Tensiones, 1/2 abajo Tipo
                         Column(Modifier.weight(1f).fillMaxHeight()) {
-                            ZoneHeaderOverlay("Tensiones (7, Δ, b9...)", Color(0xFF7B9AB8), tensionStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.TENSION) }
-                            ZoneHeaderOverlay("Tipo (- + ° ø sus2/4)", Color(0xFFB5A068), qualityStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.QUALITY) }
+                            ZoneHeaderOverlay(tr("Tensiones (7, Δ, b9...)", "Tensions (7, Δ, b9...)"), Color(0xFF7B9AB8), tensionStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.TENSION) }
+                            ZoneHeaderOverlay(tr("Tipo (- + ° ø sus2/4)", "Type (- + ° ø sus2/4)"), Color(0xFFB5A068), qualityStrokes.isNotEmpty(), Modifier.weight(0.50f).fillMaxWidth()) { clearZone(InkPadZone.QUALITY) }
                         }
                     }
 
@@ -346,8 +356,8 @@ fun HandwritingChordPad(
                         Surface(color = Color(0xCC16161D), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.Center)) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(modelStatus, fontSize = 11.5.sp, color = Color(0xFFFFD54F), fontWeight = FontWeight.Medium)
-                                if (modelStatus.startsWith("Sin conexión") || modelStatus.startsWith("Error")) {
-                                    TextButton({ downloadRetry++ }) { Text("Reintentar", color = orange, fontSize = 11.5.sp) }
+                                if (modelError) {
+                                    TextButton({ downloadRetry++ }) { Text(tr("Reintentar", "Retry"), color = orange, fontSize = 11.5.sp) }
                                 }
                             }
                         }
@@ -356,11 +366,8 @@ fun HandwritingChordPad(
                     Canvas(Modifier.fillMaxSize()) {
                         val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                         val guideColor = Color(0xFF6A6A7C).copy(alpha = 0.72f)
-                        // Línea vertical central
                         drawLine(guideColor, Offset(size.width * 0.50f, 0f), Offset(size.width * 0.50f, size.height), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
-                        // Línea horizontal izquierda (2/3 arriba raíz, 1/3 abajo bajo)
                         drawLine(guideColor, Offset(0f, size.height * 0.67f), Offset(size.width * 0.50f, size.height * 0.67f), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
-                        // Línea horizontal derecha (1/2 arriba tensiones, 1/2 abajo tipo)
                         drawLine(guideColor, Offset(size.width * 0.50f, size.height * 0.50f), Offset(size.width, size.height * 0.50f), strokeWidth = 1.4.dp.toPx(), pathEffect = dash)
 
                         val inkStyle = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -377,7 +384,6 @@ fun HandwritingChordPad(
                     }
                 }
 
-                // Filas rápidas: alteraciones (aplican al bajo si existe!) y 7/tipos siempre visibles
                 Row(Modifier.height(27.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf("♯" to 1, "♭" to -1, "♮" to 0, "𝄪" to 2, "𝄫" to -2).forEach { (sym, alt) ->
                         Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(btnBg)
@@ -420,7 +426,7 @@ fun HandwritingChordPad(
     if (showTensionSheet) {
         ModalBottomSheet({ showTensionSheet = false }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Elegir tensión / calidad", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(tr("Elegir tensión / calidad", "Choose tension / quality"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 ChordTensionOptions.chunked(5).forEach { rowT ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         rowT.forEach { q ->
@@ -457,7 +463,7 @@ private fun ZoneHeaderOverlay(
                     .background(Color(0xCC4A2525)).clickable { onClearZone() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Close, "Borrar casilla", tint = Color.White, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Close, tr("Borrar casilla", "Clear zone"), tint = Color.White, modifier = Modifier.size(12.dp))
             }
         }
     }
