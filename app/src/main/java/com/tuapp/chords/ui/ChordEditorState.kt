@@ -27,6 +27,8 @@ data class ChartClipboard(
 
 data class EditorCursor(val measureIndex: Int, val beatSlot: Int)
 
+data class BeatTextEntry(val beatSlot: Int?, val text: String)
+
 data class FullShiftResult(
     val song: ParsedSong,
     val cursor: EditorCursor,
@@ -89,6 +91,46 @@ private data class FlatBeatCell(
 object ChartEditorOps {
 
     private val bareSusRegex = Regex("sus(?![24])")
+    private val beatTextRegex = Regex("^@(\\d+):(.*)$")
+
+    fun parseBeatTexts(raw: String?): List<BeatTextEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val parts = raw.split(";;")
+        val out = mutableListOf<BeatTextEntry>()
+        for (p in parts) {
+            val trimmed = p.trim()
+            if (trimmed.isEmpty()) continue
+            val m = beatTextRegex.find(trimmed)
+            if (m != null) {
+                val txt = m.groupValues[2].trim()
+                if (txt.isNotEmpty()) out.add(BeatTextEntry(m.groupValues[1].toIntOrNull(), txt))
+            } else {
+                out.add(BeatTextEntry(null, trimmed))
+            }
+        }
+        return out
+    }
+
+    fun beatTextAt(raw: String?, beatSlot: Int): String {
+        val entries = parseBeatTexts(raw)
+        return entries.firstOrNull { it.beatSlot == beatSlot }?.text
+            ?: if (beatSlot == 0) entries.firstOrNull { it.beatSlot == null }?.text.orEmpty() else ""
+    }
+
+    fun withBeatText(raw: String?, beatSlot: Int, text: String?): String? {
+        val clean = text?.trim().orEmpty()
+        val existing = parseBeatTexts(raw).filterNot { it.beatSlot == beatSlot || (beatSlot == 0 && it.beatSlot == null) }.toMutableList()
+        if (clean.isNotEmpty()) {
+            existing.add(BeatTextEntry(beatSlot.coerceAtLeast(0), clean))
+        }
+        if (existing.isEmpty()) return null
+        return existing.sortedBy { it.beatSlot ?: -1 }.joinToString(";;") { e ->
+            if (e.beatSlot != null) "@${e.beatSlot}:${e.text}" else e.text
+        }
+    }
+
+    fun stripBeatTextPrefixes(raw: String?): String =
+        parseBeatTexts(raw).joinToString(" ") { it.text }
 
     fun parseTypedChord(rawInput: String): ChordSymbol? {
         val cleaned = rawInput.trim()
@@ -181,10 +223,15 @@ object ChartEditorOps {
         return withChordAt(song, cursor, ChordSymbol(rootStep = step, rootAlter = 0, qualityText = "")) to false
     }
 
+    /**
+     * Si el acorde ya tiene bajo distinto (p.ej. E/B) o acabamos de escribir tras "/",
+     * la alteración se aplica SIEMPRE al bajo (E/Bb, C/E#), nunca a la raíz.
+     */
     fun setAccidental(song: ParsedSong, cursor: EditorCursor, alter: Int, editingBass: Boolean, toggleIfSame: Boolean = true): ParsedSong {
         val m = song.measures.getOrNull(cursor.measureIndex) ?: return song
         val existing = chordAt(m, cursor.beatSlot)?.chord ?: return song
-        val updated = if (editingBass && existing.bassStep != null) {
+        val targetBass = (editingBass || existing.bassStep != null) && existing.bassStep != null
+        val updated = if (targetBass) {
             val next = if (toggleIfSame && existing.bassAlter == alter) 0 else alter
             existing.copy(bassAlter = next)
         } else {
@@ -274,13 +321,6 @@ object ChartEditorOps {
         return cells to offsets
     }
 
-    /**
-     * Reconstruye SIEMPRE compases uniformes (customCellCount = null):
-     * - Jamás crea mini-compases de 1 cuadro ni parte compases al final de línea.
-     * - Desplaza acordes, rítmica, textos, secciones, signos y repeticiones juntos.
-     * - Cura automáticamente canciones que antes tuvieran compases partidos (|1|1|1|1|).
-     * - Solo añade una línea nueva completa si el contenido sobrepasa el final.
-     */
     private fun rebuildUniform(
         song: ParsedSong,
         rawCells: MutableList<FlatBeatCell>,
@@ -345,7 +385,6 @@ object ChartEditorOps {
                 if (!cell.repeatCountText.isNullOrBlank()) repCountTxt = cell.repeatCountText
             }
 
-            // Evitar indicaciones de compás duplicadas (ej: 4/4 dentro de 4/4)
             val realTsChange = if (foundTs != null && foundTs != runningTs) {
                 runningTs = foundTs!!
                 curBarSlots = if (song.barsPerLine >= 8) 2 else defaultBeatsPerMeasure(runningTs.first, runningTs.second)
