@@ -141,7 +141,7 @@ object PdfExporter {
             for (col in 0 until row.size) {
                 val m = row[col]; val prevM = row.getOrNull(col - 1); val nextM = row.getOrNull(col + 1)
                 m.timeSignatureChange?.let { runningTs = it }
-                val mDefaultSlots = defaultBeatsPerMeasure(runningTs.first, runningTs.second).coerceIn(2, 12)
+                val mDefaultSlots = (m.customCellCount ?: defaultBeatsPerMeasure(runningTs.first, runningTs.second)).coerceIn(1, 12)
                 val units = if (hasCustom) (m.customCellCount ?: defBarCells) else 1
                 val cellW = usableW * (units.toFloat() / totalUnits.toFloat())
                 val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
