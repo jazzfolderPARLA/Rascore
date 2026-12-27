@@ -53,6 +53,7 @@ import com.tuapp.chords.parser.ChordTransposer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.hypot
 
 private data class TimedPoint(val offset: Offset, val timeMs: Long)
 private typealias TimedStroke = List<TimedPoint>
@@ -180,7 +181,7 @@ fun HandwritingChordPad(
         if (rSnap.isEmpty() && bSnap.isEmpty() && tSnap.isEmpty() && qSnap.isEmpty()) {
             candidates = emptyList(); selectedCandidate = null; zoneHint = ""; return@LaunchedEffect
         }
-        delay(260L)
+        delay(240L)
         if (isDisposed) return@LaunchedEffect
 
         val midX = canvasW * 0.50f
@@ -190,12 +191,14 @@ fun HandwritingChordPad(
         val rootRaw = if (rSnap.isNotEmpty()) recognizeZone(rec, rSnap, midX, leftSplitY) else emptyList()
         val bassRaw = if (bSnap.isNotEmpty()) recognizeZone(rec, bSnap, midX, canvasH - leftSplitY) else emptyList()
         val tensRaw = if (tSnap.isNotEmpty()) recognizeZone(rec, tSnap, canvasW - midX, rightSplitY) else emptyList()
-        val qualRaw = if (qSnap.isNotEmpty()) recognizeZone(rec, qSnap, canvasW - midX, canvasH - rightSplitY) else emptyList()
+        // Para tipo de acorde, comprobar geometría directa de ø, o, +, - ANTES de ML Kit
+        val qualGeo = PadZoneWhitelist.detectQualityGeometry(qSnap)
+        val qualRaw = if (qSnap.isNotEmpty() && qualGeo.isEmpty()) recognizeZone(rec, qSnap, canvasW - midX, canvasH - rightSplitY) else emptyList()
         if (isDisposed) return@LaunchedEffect
 
         val rootMatches = PadZoneWhitelist.parseNoteCandidates(rootRaw, allowNoChord = true, stripLeadingSlash = false)
         val bassMatches = PadZoneWhitelist.parseNoteCandidates(bassRaw, allowNoChord = false, stripLeadingSlash = true)
-        val qualMatch = PadZoneWhitelist.parseQuality(qualRaw, qSnap)
+        val qualMatch = qualGeo.ifEmpty { PadZoneWhitelist.parseQualityFromMlKit(qualRaw) }
         val tensMatches = PadZoneWhitelist.parseTensionCandidates(tensRaw, tSnap)
 
         val es = latestIsEs
@@ -237,20 +240,13 @@ fun HandwritingChordPad(
     }
 
     fun toggleSevenInQuality(q: String): String = when {
-        q == "7" -> ""
-        q == "" -> "7"
-        q == "-" -> "-7"
-        q == "-7" -> "-"
-        q == "+" -> "+7"
-        q == "+7" -> "+"
-        q == "o" -> "o7"
-        q == "o7" -> "o"
-        q == "ø" -> "ø7"
-        q == "ø7" -> "ø"
-        q == "sus4" -> "7sus4"
-        q == "7sus4" -> "sus4"
-        q == "sus2" -> "7sus2"
-        q == "7sus2" -> "sus2"
+        q == "7" -> ""; q == "" -> "7"
+        q == "-" -> "-7"; q == "-7" -> "-"
+        q == "+" -> "+7"; q == "+7" -> "+"
+        q == "o" -> "o7"; q == "o7" -> "o"
+        q == "ø" -> "ø7"; q == "ø7" -> "ø"
+        q == "sus4" -> "7sus4"; q == "7sus4" -> "sus4"
+        q == "sus2" -> "7sus2"; q == "7sus2" -> "sus2"
         q.endsWith("7") -> q.removeSuffix("7")
         else -> "${q}7"
     }
@@ -356,9 +352,7 @@ fun HandwritingChordPad(
                         Surface(color = Color(0xCC16161D), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.Center)) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(modelStatus, fontSize = 11.5.sp, color = Color(0xFFFFD54F), fontWeight = FontWeight.Medium)
-                                if (modelError) {
-                                    TextButton({ downloadRetry++ }) { Text(tr("Reintentar", "Retry"), color = orange, fontSize = 11.5.sp) }
-                                }
+                                if (modelError) TextButton({ downloadRetry++ }) { Text(tr("Reintentar", "Retry"), color = orange, fontSize = 11.5.sp) }
                             }
                         }
                     }
@@ -449,20 +443,12 @@ fun HandwritingChordPad(
 
 @Composable
 private fun ZoneHeaderOverlay(
-    label: String,
-    labelColor: Color,
-    hasStrokes: Boolean,
-    modifier: Modifier = Modifier,
-    onClearZone: () -> Unit
+    label: String, labelColor: Color, hasStrokes: Boolean, modifier: Modifier = Modifier, onClearZone: () -> Unit
 ) {
     Box(modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
         Text(label, fontSize = 9.sp, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart).padding(end = 22.dp))
         if (hasStrokes) {
-            Box(
-                Modifier.align(Alignment.TopEnd).size(20.dp).clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xCC4A2525)).clickable { onClearZone() },
-                contentAlignment = Alignment.Center
-            ) {
+            Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xCC4A2525)).clickable { onClearZone() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Close, tr("Borrar casilla", "Clear zone"), tint = Color.White, modifier = Modifier.size(12.dp))
             }
         }
@@ -470,10 +456,7 @@ private fun ZoneHeaderOverlay(
 }
 
 private suspend fun recognizeZone(
-    recognizer: DigitalInkRecognizer,
-    zoneStrokes: List<TimedStroke>,
-    areaW: Float,
-    areaH: Float
+    recognizer: DigitalInkRecognizer, zoneStrokes: List<TimedStroke>, areaW: Float, areaH: Float
 ): List<String> = suspendCancellableCoroutine { cont ->
     val result = runCatching {
         val minX = zoneStrokes.flatten().minOf { it.offset.x }
@@ -491,17 +474,10 @@ private suspend fun recognizeZone(
             }
             inkBuilder.addStroke(sb.build())
         }
-        val ctx = RecognitionContext.builder()
-            .setPreContext("")
-            .setWritingArea(WritingArea(areaW.coerceAtLeast(10f), areaH.coerceAtLeast(10f)))
-            .build()
+        val ctx = RecognitionContext.builder().setPreContext("").setWritingArea(WritingArea(areaW.coerceAtLeast(10f), areaH.coerceAtLeast(10f))).build()
         recognizer.recognize(inkBuilder.build(), ctx)
-            .addOnSuccessListener { res ->
-                if (cont.isActive) cont.resume(res.candidates.map { it.text.trim() }.filter { it.isNotEmpty() })
-            }
-            .addOnFailureListener {
-                if (cont.isActive) cont.resume(emptyList())
-            }
+            .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res.candidates.map { it.text.trim() }.filter { it.isNotEmpty() }) }
+            .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
     }
     if (result.isFailure && cont.isActive) cont.resume(emptyList())
 }
@@ -532,8 +508,7 @@ private object PadZoneWhitelist {
     )
 
     fun parseNoteCandidates(raws: List<String>, allowNoChord: Boolean, stripLeadingSlash: Boolean): List<ParsedNotePart> {
-        val out = mutableListOf<ParsedNotePart>()
-        val seen = mutableSetOf<String>()
+        val out = mutableListOf<ParsedNotePart>(); val seen = mutableSetOf<String>()
         for (raw in raws) {
             var t = raw.replace(" ", "").replace("♯", "#").replace("♭", "b").trim()
             if (stripLeadingSlash) t = t.removePrefix("/")
@@ -544,37 +519,75 @@ private object PadZoneWhitelist {
             }
             val cleaned = if (t == "6") "G" else t
             val m = noteRegex.find(cleaned) ?: continue
-            val step = m.groupValues[1].uppercase()
-            val alt = parseAlter(m.groupValues[2])
-            val key = "$step$alt"
-            if (seen.add(key)) out.add(ParsedNotePart(false, step, alt))
+            val step = m.groupValues[1].uppercase(); val alt = parseAlter(m.groupValues[2])
+            if (seen.add("$step$alt")) out.add(ParsedNotePart(false, step, alt))
         }
         return out
     }
 
-    fun parseQuality(raws: List<String>, strokes: List<TimedStroke>): String {
+    /**
+     * Detección geométrica prioritaria para -, +, ø (semidisminuido: círculo + barra en cualquier orden) y o.
+     */
+    fun detectQualityGeometry(strokes: List<TimedStroke>): String {
         if (strokes.isEmpty()) return ""
-        if (strokes.size == 1) {
-            val pts = strokes[0]
-            val w = (pts.maxOf { it.offset.x } - pts.minOf { it.offset.x }).coerceAtLeast(1f)
-            val h = (pts.maxOf { it.offset.y } - pts.minOf { it.offset.y }).coerceAtLeast(1f)
-            if (w > h * 2.2f) return "-"
-        }
         if (strokes.size == 2) {
             val s0 = strokes[0]; val s1 = strokes[1]
-            val w0 = s0.maxOf { it.offset.x } - s0.minOf { it.offset.x }
-            val h0 = s0.maxOf { it.offset.y } - s0.minOf { it.offset.y }
-            val w1 = s1.maxOf { it.offset.x } - s1.minOf { it.offset.x }
-            val h1 = s1.maxOf { it.offset.y } - s1.minOf { it.offset.y }
-            if ((w0 > h0 * 1.4f && h1 > w1 * 1.4f) || (h0 > w0 * 1.4f && w1 > h1 * 1.4f)) return "+"
+            // 1. Semidisminuido ø: un lazo/círculo + una barra recta que lo cruza (en cualquier orden)
+            if (isHalfDimPair(s0, s1) || isHalfDimPair(s1, s0)) return "ø"
+            // 2. Aumentado +: dos barras rectas ortogonales
+            val w0 = s0.maxOf { it.offset.x } - s0.minOf { it.offset.x }; val h0 = s0.maxOf { it.offset.y } - s0.minOf { it.offset.y }
+            val w1 = s1.maxOf { it.offset.x } - s1.minOf { it.offset.x }; val h1 = s1.maxOf { it.offset.y } - s1.minOf { it.offset.y }
+            if ((w0 > h0 * 1.35f && h1 > w1 * 1.35f) || (h0 > w0 * 1.35f && w1 > h1 * 1.35f)) return "+"
         }
+        if (strokes.size == 1) {
+            val s = strokes[0]
+            val w = (s.maxOf { it.offset.x } - s.minOf { it.offset.x }).coerceAtLeast(1f)
+            val h = (s.maxOf { it.offset.y } - s.minOf { it.offset.y }).coerceAtLeast(1f)
+            if (w > h * 2.0f) return "-"
+            if (isClosedLoop(s)) return "o"
+        }
+        return ""
+    }
+
+    private fun isClosedLoop(s: TimedStroke): Boolean {
+        if (s.size < 5) return false
+        val w = (s.maxOf { it.offset.x } - s.minOf { it.offset.x }).coerceAtLeast(1f)
+        val h = (s.maxOf { it.offset.y } - s.minOf { it.offset.y }).coerceAtLeast(1f)
+        val maxD = maxOf(w, h)
+        if (minOf(w, h) < maxD * 0.30f) return false
+        val gap = hypot(s.first().offset.x - s.last().offset.x, s.first().offset.y - s.last().offset.y)
+        return gap < maxD * 0.65f
+    }
+
+    private fun isStraightSlash(s: TimedStroke, minLen: Float): Boolean {
+        if (s.size < 2) return false
+        val endDist = hypot(s.last().offset.x - s.first().offset.x, s.last().offset.y - s.first().offset.y)
+        if (endDist < minLen * 0.55f) return false
+        var arcLen = 0f
+        for (i in 1 until s.size) arcLen += hypot(s[i].offset.x - s[i - 1].offset.x, s[i].offset.y - s[i - 1].offset.y)
+        return arcLen > 0f && (endDist / arcLen) > 0.72f
+    }
+
+    private fun isHalfDimPair(loop: TimedStroke, slash: TimedStroke): Boolean {
+        if (!isClosedLoop(loop)) return false
+        val lMinX = loop.minOf { it.offset.x }; val lMaxX = loop.maxOf { it.offset.x }
+        val lMinY = loop.minOf { it.offset.y }; val lMaxY = loop.maxOf { it.offset.y }
+        val lMaxD = maxOf(lMaxX - lMinX, lMaxY - lMinY).coerceAtLeast(1f)
+        if (!isStraightSlash(slash, lMaxD)) return false
+        val lCx = (lMinX + lMaxX) / 2f; val lCy = (lMinY + lMaxY) / 2f
+        val sCx = (slash.minOf { it.offset.x } + slash.maxOf { it.offset.x }) / 2f
+        val sCy = (slash.minOf { it.offset.y } + slash.maxOf { it.offset.y }) / 2f
+        return hypot(lCx - sCx, lCy - sCy) < lMaxD * 0.85f
+    }
+
+    fun parseQualityFromMlKit(raws: List<String>): String {
         for (raw in raws) {
             val t = raw.replace(" ", "").replace("−", "-").replace("–", "-").lowercase()
             when (t) {
+                "ø", "φ", "θ", "%", "&", "q", "h", "h7", "m7b5", "0/", "o/", "o-", "/o", "0-" -> return "ø"
                 "-", "m", "min", "_" -> return "-"
                 "+", "aug", "t" -> return "+"
                 "o", "0", "°", "º", "dim" -> return "o"
-                "ø", "h", "0/", "o/", "o-", "%" -> return "ø"
                 "sus2", "s2", "2" -> return "sus2"
                 "sus4", "sus", "s4", "s", "4" -> return "sus4"
             }
@@ -584,9 +597,7 @@ private object PadZoneWhitelist {
 
     fun parseTensionCandidates(raws: List<String>, strokes: List<TimedStroke>): List<String> {
         if (strokes.isEmpty()) return emptyList()
-        val out = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
-
+        val out = mutableListOf<String>(); val seen = mutableSetOf<String>()
         for (raw in raws) {
             var t = raw.replace(" ", "").replace("♯", "#").replace("♭", "b").replace("−", "-").replace("–", "-")
             if (t.isEmpty()) continue
@@ -600,25 +611,20 @@ private object PadZoneWhitelist {
                 "69" -> "6/9"
                 else -> t.replace("^", "Δ").replace("△", "Δ")
             }
-            if (t in validTensions && seen.add(t)) {
-                out.add(t)
-            }
+            if (t in validTensions && seen.add(t)) out.add(t)
         }
         if (out.isEmpty() && looksLikeSeven(strokes)) out.add("7")
         return out
     }
 
     private fun looksLikeSeven(strokes: List<TimedStroke>): Boolean {
-        val pts = strokes.flatten()
-        if (pts.size < 3) return false
+        val pts = strokes.flatten(); if (pts.size < 3) return false
         val minX = pts.minOf { it.offset.x }; val maxX = pts.maxOf { it.offset.x }
         val minY = pts.minOf { it.offset.y }; val maxY = pts.maxOf { it.offset.y }
-        val w = (maxX - minX).coerceAtLeast(1f)
-        val h = (maxY - minY).coerceAtLeast(1f)
+        val w = (maxX - minX).coerceAtLeast(1f); val h = (maxY - minY).coerceAtLeast(1f)
         val topBand = pts.filter { it.offset.y < minY + h * 0.28f }
         if (topBand.isEmpty()) return false
-        val topSpan = (topBand.maxOf { it.offset.x } - topBand.minOf { it.offset.x }) / w
-        return topSpan > 0.42f && h > w * 0.55f
+        return ((topBand.maxOf { it.offset.x } - topBand.minOf { it.offset.x }) / w) > 0.42f && h > w * 0.55f
     }
 
     fun mergeQualityAndTension(quality: String, tension: String): String {
