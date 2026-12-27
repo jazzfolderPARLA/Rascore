@@ -100,7 +100,8 @@ fun ChordSheetScreen(
     onSaveFullSong: (ParsedSong) -> Unit = {},
     onSaveFullSongWithExtras: (ParsedSong, List<MeasureAnnotationEntity>, List<MeasureGridEntity>) -> Unit = { s, _, _ -> onSaveFullSong(s) },
     onExportPdf: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
-    onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
+    onExportXml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> },
+    onExportHtml: (semitones: Int, targetFifths: Int) -> Unit = { _, _ -> }
 ) {
     val isEs = LocalIsSpanish.current
     val view = LocalView.current
@@ -129,8 +130,12 @@ fun ChordSheetScreen(
 
     var cursorMeasureIdx by rememberSaveable(song.title) { mutableIntStateOf(0) }
     var cursorBeatSlot by rememberSaveable(song.title) { mutableIntStateOf(0) }
-    val editorCursor = EditorCursor(cursorMeasureIdx, cursorBeatSlot)
-    fun setCursor(c: EditorCursor) { cursorMeasureIdx = c.measureIndex; cursorBeatSlot = c.beatSlot }
+    val safeCursorMeasure = cursorMeasureIdx.coerceIn(0, (editableSong.measures.size - 1).coerceAtLeast(0))
+    val editorCursor = EditorCursor(safeCursorMeasure, cursorBeatSlot.coerceAtLeast(0))
+    fun setCursor(c: EditorCursor) {
+        cursorMeasureIdx = c.measureIndex.coerceIn(0, (editableSong.measures.size - 1).coerceAtLeast(0))
+        cursorBeatSlot = c.beatSlot.coerceAtLeast(0)
+    }
 
     var editorTabModeName by rememberSaveable(song.title) { mutableStateOf(EditorTabMode.CHORDS.name) }
     val editorTabMode = runCatching { EditorTabMode.valueOf(editorTabModeName) }.getOrDefault(EditorTabMode.CHORDS)
@@ -147,6 +152,7 @@ fun ChordSheetScreen(
     var showSelectionSheet by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<ChartClipboard?>(null) }
     var selectedScope by remember { mutableStateOf(ClipboardScope.ALL) }
+    var pendingPasteTarget by remember { mutableStateOf<Int?>(null) }
 
     val selectedRange: IntRange? = remember(selectionStart, selectionEnd) {
         val s = selectionStart; val e = selectionEnd
@@ -162,13 +168,15 @@ fun ChordSheetScreen(
 
     fun enterEditMode() {
         preEditSnapshot = EditorSnapshot(editableSong, editableAnns, editableGrids)
-        undoStack.clear(); clearSelection(); showControlsBar = false; isHandwritingMode = false; awaitingBass = false; editingBass = false; isEditMode = true
+        undoStack.clear(); clearSelection(); pendingPasteTarget = null
+        showControlsBar = false; isHandwritingMode = false; awaitingBass = false; editingBass = false; isEditMode = true
     }
 
     fun discardAndExitEdit() {
         editableSong = preEditSnapshot.song; editableAnns = preEditSnapshot.annotations; editableGrids = preEditSnapshot.grids
         onSaveFullSongWithExtras(preEditSnapshot.song, preEditSnapshot.annotations, preEditSnapshot.grids)
-        undoStack.clear(); clearSelection(); awaitingBass = false; editingBass = false; isHandwritingMode = false; isEditMode = false
+        undoStack.clear(); clearSelection(); pendingPasteTarget = null
+        awaitingBass = false; editingBass = false; isHandwritingMode = false; isEditMode = false
     }
 
     fun applySongEdit(nextSong: ParsedSong) {
@@ -183,6 +191,14 @@ fun ChordSheetScreen(
         undoStack.add(EditorSnapshot(editableSong, editableAnns, editableGrids))
         editableSong = nextSong; editableAnns = nextAnns; editableGrids = nextGrids
         onSaveFullSongWithExtras(nextSong, nextAnns, nextGrids)
+    }
+
+    fun updateActiveMeasure(transform: (ParsedMeasure) -> ParsedMeasure) {
+        val l = editableSong.measures.toMutableList()
+        if (l.isEmpty()) return
+        val idx = editorCursor.measureIndex.coerceIn(0, l.lastIndex)
+        l[idx] = transform(l[idx])
+        applySongEdit(editableSong.copy(measures = l))
     }
 
     fun undoEdit() {
@@ -242,7 +258,7 @@ fun ChordSheetScreen(
                         fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButton({ discardAndExitEdit() }, Modifier.size(34.dp)) { Icon(Icons.Default.Close, tr("Descartar cambios", "Discard changes"), tint = Color.White) }
                     Spacer(Modifier.width(4.dp))
-                    IconButton({ clearSelection(); isEditMode = false; isHandwritingMode = false; awaitingBass = false; editingBass = false }, Modifier.size(34.dp)) {
+                    IconButton({ clearSelection(); pendingPasteTarget = null; isEditMode = false; isHandwritingMode = false; awaitingBass = false; editingBass = false }, Modifier.size(34.dp)) {
                         Icon(Icons.Default.Check, tr("Guardar y salir", "Save and exit"), tint = Color(0xFFFFEE58))
                     }
                 }
@@ -252,11 +268,11 @@ fun ChordSheetScreen(
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.ContentCopy, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(15.dp))
                         Text("${clip.items.size} ${tr("comp.", "bars")} (${clip.scope.displayLabel(isEs)})", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        FilledTonalButton({
-                            val res = ChartEditorOps.pasteAt(editableSong, editorCursor.measureIndex, clip, editableAnns, editableGrids)
-                            applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
-                        }, colors = ButtonDefaults.filledTonalButtonColors(containerColor = toolBarOrange, contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)) {
+                        FilledTonalButton(
+                            { pendingPasteTarget = editorCursor.measureIndex },
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = toolBarOrange, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)
+                        ) {
                             Icon(Icons.Default.ContentPaste, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp))
                             Text("${tr("Pegar en", "Paste at")} ${tr("C.", "B.")}${editorCursor.measureIndex + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
@@ -357,7 +373,7 @@ fun ChordSheetScreen(
                                 val prevM = rowPairs.getOrNull(col - 1)?.second; val nextM = rowPairs.getOrNull(col + 1)?.second
                                 val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
                                 val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
-                                val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(2, 12)
+                                val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(1, 12)
                                 val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
                                 val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
                                 MeasureCell(
@@ -431,21 +447,21 @@ fun ChordSheetScreen(
                 onAddMeasure = { val res = ChartEditorOps.addMeasureBeforeFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids); applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor); awaitingBass = false; editingBass = false },
                 onRemoveMeasure = { if (editableSong.measures.size > 1) { val res = ChartEditorOps.removeMeasureFull(editableSong, editorCursor.measureIndex, editableAnns, editableGrids); applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor); awaitingBass = false; editingBass = false } },
                 onSetTimeSignature = { num, den -> applySongEdit(ChartEditorOps.setTimeSignature(editableSong, editorCursor.measureIndex, num, den)) },
-                onToggleSegno = { val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(hasSegno = !m.hasSegno); applySongEdit(editableSong.copy(measures = l)) },
-                onToggleCoda = { val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(hasCoda = !m.hasCoda); applySongEdit(editableSong.copy(measures = l)) },
-                onToggleFermata = { val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(hasFermata = !m.hasFermata); applySongEdit(editableSong.copy(measures = l)) },
-                onToggleFine = { val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; val nb = if (ChartEditorOps.beatTextAt(m.bottomText, editorCursor.beatSlot).equals("Fine", true)) ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, null) else ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, "Fine"); l[editorCursor.measureIndex] = m.copy(bottomText = nb); applySongEdit(editableSong.copy(measures = l)) },
-                onSetRehearsal = { sec -> val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(rehearsalMark = sec); applySongEdit(editableSong.copy(measures = l)) },
+                onToggleSegno = { updateActiveMeasure { it.copy(hasSegno = !it.hasSegno) } },
+                onToggleCoda = { updateActiveMeasure { it.copy(hasCoda = !it.hasCoda) } },
+                onToggleFermata = { updateActiveMeasure { it.copy(hasFermata = !it.hasFermata) } },
+                onToggleFine = { updateActiveMeasure { m -> val nb = if (ChartEditorOps.beatTextAt(m.bottomText, editorCursor.beatSlot).equals("Fine", true)) ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, null) else ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, "Fine"); m.copy(bottomText = nb) } },
+                onSetRehearsal = { sec -> updateActiveMeasure { it.copy(rehearsalMark = sec) } },
                 onSetEnding = { num -> applySongEdit(ChartEditorOps.setEnding(editableSong, editorCursor.measureIndex, num)) },
-                onSetLeftBar = { r, d -> val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(repeatStart = r, doubleBarStart = d); applySongEdit(editableSong.copy(measures = l)) },
-                onSetRightBar = { r, d, f -> val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = m.copy(repeatEnd = r, doubleBarEnd = d, finalBarEnd = f); applySongEdit(editableSong.copy(measures = l)) },
-                onSetMeasureText = { isBot, txt -> val l = editableSong.measures.toMutableList(); val m = l[editorCursor.measureIndex]; l[editorCursor.measureIndex] = if (isBot) m.copy(bottomText = ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, txt)) else m.copy(staffText = ChartEditorOps.withBeatText(m.staffText, editorCursor.beatSlot, txt)); applySongEdit(editableSong.copy(measures = l)) },
+                onSetLeftBar = { r, d -> updateActiveMeasure { it.copy(repeatStart = r, doubleBarStart = d) } },
+                onSetRightBar = { r, d, f -> updateActiveMeasure { it.copy(repeatEnd = r, doubleBarEnd = d, finalBarEnd = f) } },
+                onSetMeasureText = { isBot, txt -> updateActiveMeasure { m -> if (isBot) m.copy(bottomText = ChartEditorOps.withBeatText(m.bottomText, editorCursor.beatSlot, txt)) else m.copy(staffText = ChartEditorOps.withBeatText(m.staffText, editorCursor.beatSlot, txt)) } },
                 onSelectRhythmSlot = { rhythmSelectedSlot = it },
                 onMoveRhythmSlot = { delta ->
                     val measures = editableSong.measures
                     if (measures.isNotEmpty()) {
                         var mIdx = editorCursor.measureIndex.coerceIn(0, measures.lastIndex); var sIdx = rhythmSelectedSlot + delta
-                        fun slotsIn(i: Int): Int { val m = measures[i]; val ts = ChartEditorOps.timeSigAt(editableSong, i); return gridsByMeasure[m.number] ?: defaultBeatsPerMeasure(ts.first, ts.second).coerceIn(2, 12) }
+                        fun slotsIn(i: Int): Int { val m = measures[i]; val ts = ChartEditorOps.timeSigAt(editableSong, i); return gridsByMeasure[m.number] ?: defaultBeatsPerMeasure(ts.first, ts.second).coerceIn(1, 12) }
                         while (sIdx < 0 && mIdx > 0) { mIdx--; sIdx += slotsIn(mIdx) }
                         while (sIdx >= slotsIn(mIdx) && mIdx < measures.lastIndex) { sIdx -= slotsIn(mIdx); mIdx++ }
                         setCursor(EditorCursor(mIdx, 0)); rhythmSelectedSlot = sIdx.coerceIn(0, (slotsIn(mIdx) - 1).coerceAtLeast(0))
@@ -454,7 +470,7 @@ fun ChordSheetScreen(
                 onChangeRhythmSubdivision = { cnt -> onChangeMeasureSlots(activeMeasureNum, cnt); if (rhythmSelectedSlot >= cnt) rhythmSelectedSlot = cnt - 1 },
                 onSetRhythmSymbol = { sIdx, sym, dot, tie -> onSaveAnnotation(activeMeasureNum, sIdx, sym, dot, tie) },
                 onDeleteRhythmSlot = { sIdx -> onDeleteAnnotation(activeMeasureNum, sIdx) },
-                onDone = { clearSelection(); isEditMode = false; awaitingBass = false; editingBass = false }
+                onDone = { clearSelection(); pendingPasteTarget = null; isEditMode = false; awaitingBass = false; editingBass = false }
             )
         }
     }
@@ -478,7 +494,7 @@ fun ChordSheetScreen(
                     }
                 }
                 clipboard?.let { clip ->
-                    Button({ val res = ChartEditorOps.pasteAt(editableSong, range.first, clip, editableAnns, editableGrids); applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor); clearSelection() },
+                    Button({ val t = range.first; clearSelection(); pendingPasteTarget = t },
                         colors = ButtonDefaults.buttonColors(containerColor = toolBarOrange, contentColor = Color.White), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ContentPaste, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
                         Text("${tr("Pegar aquí", "Paste here")} (${clip.items.size} ${tr("comp.", "bars")} • ${clip.scope.displayLabel(isEs)})")
@@ -487,6 +503,36 @@ fun ChordSheetScreen(
                 TextButton({ clearSelection() }, Modifier.align(Alignment.End)) { Text(tr("Cancelar", "Cancel")) }
             }
         }
+    }
+
+    pendingPasteTarget?.let { targetIdx ->
+        val clip = clipboard
+        if (clip != null) {
+            AlertDialog(
+                onDismissRequest = { pendingPasteTarget = null },
+                title = { Text(tr("Pegar ${clip.items.size} compás(es)", "Paste ${clip.items.size} bar(s)")) },
+                text = { Text(tr("¿Quieres sobrescribir desde el compás ${targetIdx + 1} o añadirlos desplazando el resto?", "Overwrite starting at bar ${targetIdx + 1}, or insert and shift the rest?")) },
+                confirmButton = {
+                    Button({
+                        pendingPasteTarget = null
+                        val res = ChartEditorOps.pasteAt(editableSong, targetIdx, clip, editableAnns, editableGrids, PasteMode.INSERT)
+                        applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
+                    }, colors = ButtonDefaults.buttonColors(containerColor = toolBarOrange, contentColor = Color.White)) {
+                        Text(tr("Añadir", "Insert"))
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton({ pendingPasteTarget = null }) { Text(tr("Cancelar", "Cancel")) }
+                        OutlinedButton({
+                            pendingPasteTarget = null
+                            val res = ChartEditorOps.pasteAt(editableSong, targetIdx, clip, editableAnns, editableGrids, PasteMode.OVERWRITE)
+                            applyFullEdit(res.song, res.annotations, res.grids); setCursor(res.cursor)
+                        }) { Text(tr("Sobrescribir", "Overwrite")) }
+                    }
+                }
+            )
+        } else pendingPasteTarget = null
     }
 
     if (showMetronomeSheet) {
@@ -511,6 +557,7 @@ fun ChordSheetScreen(
                 Text("${tr("Exportar", "Export")} ${editableSong.title} ($currentKeyLabel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
                 ListItem({ Text(tr("Exportar como PDF", "Export as PDF")) }, leadingContent = { Icon(Icons.Default.PictureAsPdf, null) }, modifier = Modifier.clickable { showExportSheet = false; onExportPdf(transposeSemitones, activeFifths) })
                 ListItem({ Text(tr("Exportar como MusicXML (.musicxml)", "Export as MusicXML (.musicxml)")) }, leadingContent = { Icon(Icons.Default.Code, null) }, modifier = Modifier.clickable { showExportSheet = false; onExportXml(transposeSemitones, activeFifths) })
+                ListItem({ Text(tr("Exportar como HTML (.html)", "Export as HTML (.html)")) }, leadingContent = { Icon(Icons.Default.Language, null) }, modifier = Modifier.clickable { showExportSheet = false; onExportHtml(transposeSemitones, activeFifths) })
             }
         }
     }
@@ -535,7 +582,8 @@ private fun buildMeasureRowsIndexed(measures: List<ParsedMeasure>, barsPerLine: 
     val maxCols = if (barsPerLine >= 8) 8 else 4; val rowTargetUnits = maxCols * defBarCells
     val rows = mutableListOf<List<Pair<Int, ParsedMeasure>>>(); var current = mutableListOf<Pair<Int, ParsedMeasure>>(); var curUnits = 0
     measures.forEachIndexed { idx, m ->
-        val mUnits = m.customCellCount ?: defBarCells; val hasCustom = m.customCellCount != null || current.any { it.second.customCellCount != null }
+        val mUnits = m.customCellCount ?: defBarCells
+        val hasCustom = m.customCellCount != null || current.any { it.second.customCellCount != null }
         if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) { rows.add(current); current = mutableListOf(); curUnits = 0 }
         current.add(idx to m); curUnits += mUnits
     }
