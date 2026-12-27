@@ -29,6 +29,8 @@ data class ParsedMeasure(
     val doubleBarStart: Boolean = false,
     val doubleBarEnd: Boolean = false,
     val finalBarEnd: Boolean = false,
+    val noLeftBar: Boolean = false,
+    val noRightBar: Boolean = false,
     val endingNumber: String? = null,
     val endingRole: EndingSpanRole = EndingSpanRole.NONE,
     val timeSignatureChange: Pair<Int, Int>? = null,
