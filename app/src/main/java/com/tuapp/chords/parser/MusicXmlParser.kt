@@ -161,8 +161,10 @@ object MusicXmlParser {
                 val isFirst = rawList.isEmpty()
                 val measureNum = parser.getAttributeValue(null, "number")?.toIntOrNull() ?: (rawList.size + 1)
                 val customCells = parser.getAttributeValue(null, "cell-count")?.toIntOrNull()?.coerceIn(1, 16)
+                val noLeftBar = parser.getAttributeValue(null, "no-left-bar") == "yes"
+                val noRightBar = parser.getAttributeValue(null, "no-right-bar") == "yes"
                 val parsed = parseMeasure(
-                    parser, measureNum, customCells, isFirst,
+                    parser, measureNum, customCells, noLeftBar, noRightBar, isFirst,
                     onAttributes = { div, fifths, minor, b, bt ->
                         onAttributes(div, fifths, minor, b, bt)
                         if (b != null && bt != null) lastTime = b to bt
@@ -197,10 +199,11 @@ object MusicXmlParser {
                 spanStep++; i++
             } else if (activeSpan == 1) {
                 modes[i] = MeasureRepeatMode.ONE_BAR; spanStep++; i++
-            } else if (isChordChart) {
+            } else if (isChordChart && !m.noLeftBar && !m.noRightBar) {
                 val nextRaw = rawList.getOrNull(i + 1)
-                val canTwoBar = i >= 2 && nextRaw != null && m.timeSignatureChange == null &&
-                    nextRaw.measure.timeSignatureChange == null && nextRaw.endingStart == null && nextRaw.measure.rehearsalMark == null &&
+                val canTwoBar = i >= 2 && nextRaw != null && !nextRaw.measure.noLeftBar && !nextRaw.measure.noRightBar &&
+                    m.timeSignatureChange == null && nextRaw.measure.timeSignatureChange == null &&
+                    nextRaw.endingStart == null && nextRaw.measure.rehearsalMark == null &&
                     (m.chords.isNotEmpty() || nextRaw.measure.chords.isNotEmpty()) &&
                     chordsMatchOrBothEmpty(m.chords, rawList[i - 2].measure.chords) &&
                     chordsMatchOrBothEmpty(nextRaw.measure.chords, rawList[i - 1].measure.chords)
@@ -256,7 +259,8 @@ object MusicXmlParser {
         a.size == b.size && a.indices.all { a[it].chord == b[it].chord }
 
     private fun parseMeasure(
-        parser: XmlPullParser, measureNumber: Int, customCells: Int?, isFirstMeasure: Boolean,
+        parser: XmlPullParser, measureNumber: Int, customCells: Int?, noLeftBar: Boolean, noRightBar: Boolean,
+        isFirstMeasure: Boolean,
         onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
         onMeta: (String?, Int?, String?, Boolean?) -> Unit,
         currentDivisions: () -> Int, lastKnownTime: () -> Pair<Int, Int>?
@@ -353,6 +357,7 @@ object MusicXmlParser {
                 repeatCountText = repeatCountText, staffText = extraTexts.distinct().joinToString(" ").ifBlank { null },
                 startsNewLine = startsNewLine, repeatStart = repeatStart, repeatEnd = repeatEnd,
                 doubleBarStart = doubleBarStart, doubleBarEnd = doubleBarEnd, finalBarEnd = finalBarEnd,
+                noLeftBar = noLeftBar, noRightBar = noRightBar,
                 timeSignatureChange = timeChange, customCellCount = customCells
             ),
             repeatStartCount = repeatStartCount, repeatStop = repeatStop, endingStart = endingStart, endingStop = endingStop
