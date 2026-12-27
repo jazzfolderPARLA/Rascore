@@ -242,13 +242,21 @@ fun ChordSheetScreen(
     val annotationsByMeasure = remember(editableAnns) { editableAnns.groupBy { it.measureNumber } }
     val gridsByMeasure = remember(editableGrids) { editableGrids.associate { it.measureNumber to it.slotCount } }
     val measureRows = remember(editableSong.measures, editableSong.barsPerLine, defBarCells) { buildMeasureRowsIndexed(editableSong.measures, editableSong.barsPerLine, defBarCells) }
-    val activeMeasureTs = ChartEditorOps.timeSigAt(editableSong, editorCursor.measureIndex)
     val activeMeasureNum = editableSong.measures.getOrNull(editorCursor.measureIndex)?.number ?: 1
-    val activeRhythmSlots = gridsByMeasure[activeMeasureNum] ?: defaultBeatsPerMeasure(activeMeasureTs.first, activeMeasureTs.second).coerceIn(2, 12)
+    val activeMeasureSlots = ChartEditorOps.slotsForMeasure(editableSong, editorCursor.measureIndex)
+    val activeRhythmSlots = gridsByMeasure[activeMeasureNum] ?: activeMeasureSlots.coerceIn(1, 12)
 
     val orangeChipColors = FilterChipDefaults.filterChipColors(selectedContainerColor = toolBarOrange, selectedLabelColor = Color.White)
 
-    Column(Modifier.fillMaxSize().background(chartBg).pointerInput(isEditMode) { detectTapGestures(onTap = { if (!isEditMode) showControlsBar = !showControlsBar }) }) {
+    Column(
+        Modifier.fillMaxSize().background(chartBg)
+            .pointerInput(isEditMode) {
+                detectTapGestures(
+                    onTap = { if (!isEditMode) showControlsBar = !showControlsBar },
+                    onLongPress = { if (!isEditMode) showExportSheet = true }
+                )
+            }
+    ) {
         if (isEditMode) {
             Surface(color = toolBarOrange, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -373,7 +381,8 @@ fun ChordSheetScreen(
                                 val prevM = rowPairs.getOrNull(col - 1)?.second; val nextM = rowPairs.getOrNull(col + 1)?.second
                                 val beatCount = ChartEditorOps.slotsForMeasure(editableSong, globalIdx)
                                 val mTs = ChartEditorOps.timeSigAt(editableSong, globalIdx)
-                                val mDefaultRhythmSlots = defaultBeatsPerMeasure(mTs.first, mTs.second).coerceIn(1, 12)
+                                // Ajustar rejillas rítmicas al tamaño real del trozo de compás (no poner 4 sobre 1 rejilla!)
+                                val mDefaultRhythmSlots = (measure.customCellCount ?: defaultBeatsPerMeasure(mTs.first, mTs.second)).coerceIn(1, 12)
                                 val selSlot = if (isEditMode && editorCursor.measureIndex == globalIdx) editorCursor.beatSlot else null
                                 val cellWeight = if (hasCustomWeights) (measure.customCellCount ?: defBarCells).toFloat().coerceAtLeast(1f) else 1f
                                 MeasureCell(
@@ -461,7 +470,10 @@ fun ChordSheetScreen(
                     val measures = editableSong.measures
                     if (measures.isNotEmpty()) {
                         var mIdx = editorCursor.measureIndex.coerceIn(0, measures.lastIndex); var sIdx = rhythmSelectedSlot + delta
-                        fun slotsIn(i: Int): Int { val m = measures[i]; val ts = ChartEditorOps.timeSigAt(editableSong, i); return gridsByMeasure[m.number] ?: defaultBeatsPerMeasure(ts.first, ts.second).coerceIn(1, 12) }
+                        fun slotsIn(i: Int): Int {
+                            val m = measures[i]; val ts = ChartEditorOps.timeSigAt(editableSong, i)
+                            return gridsByMeasure[m.number] ?: (m.customCellCount ?: defaultBeatsPerMeasure(ts.first, ts.second)).coerceIn(1, 12)
+                        }
                         while (sIdx < 0 && mIdx > 0) { mIdx--; sIdx += slotsIn(mIdx) }
                         while (sIdx >= slotsIn(mIdx) && mIdx < measures.lastIndex) { sIdx -= slotsIn(mIdx); mIdx++ }
                         setCursor(EditorCursor(mIdx, 0)); rhythmSelectedSlot = sIdx.coerceIn(0, (slotsIn(mIdx) - 1).coerceAtLeast(0))
