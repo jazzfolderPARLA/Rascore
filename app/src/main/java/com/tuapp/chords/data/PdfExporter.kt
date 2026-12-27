@@ -35,12 +35,10 @@ object PdfExporter {
         runCatching {
             val chordTypeface = ResourcesCompat.getFont(context, R.font.petaluma_script) ?: Typeface.DEFAULT
             val bravuraTypeface = ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT
-            val pdf = PdfDocument()
-            var pageNum = 1
+            val pdf = PdfDocument(); var pageNum = 1
             try {
                 for (entry in entries) {
-                    val file = File(entry.song.localXmlPath)
-                    if (!file.exists()) continue
+                    val file = File(entry.song.localXmlPath); if (!file.exists()) continue
                     val parsed = MusicXmlParser.parseFromBytes(file.readBytes(), file.name).first
                     val annotations = database.annotationDao().getAnnotationsForSongOnce(entry.song.id)
                     val grids = database.measureGridDao().getGridsForSongOnce(entry.song.id).associate { it.measureNumber to it.slotCount }
@@ -48,8 +46,7 @@ object PdfExporter {
                     val effectiveFifths = applyInstrumentFifths(entry.targetFifths ?: parsed.originalFifths, instrument)
                     pageNum = drawSongPages(pdf, pageNum, parsed, annotations, grids, effectiveShift, effectiveFifths, chordTypeface, bravuraTypeface)
                 }
-                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
-                    ?: throw IllegalStateException("No se pudo guardar el PDF")
+                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) } ?: throw IllegalStateException("No se pudo guardar el PDF")
             } finally { pdf.close() }
         }
     }
@@ -73,7 +70,7 @@ object PdfExporter {
 
             fun drawTopHeader(): Float {
                 canvas.drawText(setlistName, PAGE_W / 2f, MARGIN_TOP + 16f, titleP)
-                canvas.drawText("${items.size} canciones  •  RaScore", PAGE_W / 2f, MARGIN_TOP + 34f, subP)
+                canvas.drawText("${items.size}  •  RaScore", PAGE_W / 2f, MARGIN_TOP + 34f, subP)
                 return MARGIN_TOP + 58f
             }
 
@@ -84,9 +81,7 @@ object PdfExporter {
             try {
                 items.forEachIndexed { idx, detail ->
                     if (y + 28f > PAGE_H - MARGIN_BOT) {
-                        pdf.finishPage(page)
-                        page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
-                        canvas = page.canvas; y = drawTopHeader()
+                        pdf.finishPage(page); page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create()); canvas = page.canvas; y = drawTopHeader()
                     }
                     canvas.drawText("${idx + 1}.", MARGIN_X + 6f, y, numP)
                     canvas.drawText(detail.song.title, MARGIN_X + 38f, y, rowP)
@@ -98,8 +93,7 @@ object PdfExporter {
                     y += 26f
                 }
                 pdf.finishPage(page)
-                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) }
-                    ?: throw IllegalStateException("No se pudo guardar el PDF")
+                context.contentResolver.openOutputStream(outputUri)?.use { pdf.writeTo(it) } ?: throw IllegalStateException("No se pudo guardar el PDF")
             } finally { pdf.close() }
         }
     }
@@ -124,29 +118,23 @@ object PdfExporter {
 
         rows.forEachIndexed { rIdx, row ->
             val hasCustom = row.any { it.customCellCount != null }
-            val sumUnits = row.sumOf { (it.customCellCount ?: defBarCells) }
-            val totalUnits = if (hasCustom) maxOf(rowTargetUnits, sumUnits).coerceAtLeast(1) else maxOf(minCols, row.size)
+            val totalUnits = if (hasCustom) maxOf(rowTargetUnits, row.sumOf { it.customCellCount ?: defBarCells }).coerceAtLeast(1) else maxOf(minCols, row.size)
             val hasTopMarks = row.any { it.rehearsalMark != null || it.hasSegno || it.hasCoda || it.hasFermata || !it.staffText.isNullOrBlank() }
             val hasAnyAnn = row.any { annByMeasure[it.number].orEmpty().isNotEmpty() }
             val hasBottomSpace = row.any { !it.repeatCountText.isNullOrBlank() || !it.bottomText.isNullOrBlank() }
 
-            val marksBand = if (hasTopMarks) 16f else 0f
-            val annBand = if (hasAnyAnn) 18f else 0f
+            val marksBand = if (hasTopMarks) 16f else 0f; val annBand = if (hasAnyAnn) 18f else 0f
             val topReserve = if (hasTopMarks || hasAnyAnn) marksBand + annBand else 8f
             val barH = if (minCols >= 8) 38f else 44f
             val bottomReserve = if (hasBottomSpace) 19f else 3f
             val rowH = topReserve + barH + bottomReserve
 
             if (y + rowH > PAGE_H - MARGIN_BOT) {
-                pdf.finishPage(page)
-                page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create())
-                canvas = page.canvas; y = MARGIN_TOP
+                pdf.finishPage(page); page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum++).create()); canvas = page.canvas; y = MARGIN_TOP
             }
-
             val gutterTs = row.firstOrNull()?.timeSignatureChange ?: if (rIdx == 0) (song.beatsPerMeasure to song.beatType) else null
             if (gutterTs != null) {
-                val barTop = y + topReserve
-                ChordRenderer.drawTimeSignature(canvas, gutterTs.first, gutterTs.second, MARGIN_X + (GUTTER_W - 2f) / 2f, barTop, barTop + barH, chordTf, Color.BLACK, GUTTER_W - 3f)
+                ChordRenderer.drawTimeSignature(canvas, gutterTs.first, gutterTs.second, MARGIN_X + (GUTTER_W - 2f) / 2f, y + topReserve, y + topReserve + barH, chordTf, Color.BLACK, GUTTER_W - 3f)
             }
 
             var curX = MARGIN_X + GUTTER_W
@@ -157,18 +145,14 @@ object PdfExporter {
                 val units = if (hasCustom) (m.customCellCount ?: defBarCells) else 1
                 val cellW = usableW * (units.toFloat() / totalUnits.toFloat())
                 val nextHasLeftBar = nextM != null && (nextM.repeatStart || nextM.doubleBarStart)
-                drawMeasure(
-                    canvas, m, curX, y, cellW, marksBand, annBand, topReserve, barH, bottomReserve,
+                drawMeasure(canvas, m, curX, y, cellW, marksBand, annBand, topReserve, barH, bottomReserve,
                     col == 0, col == row.lastIndex, prevM?.repeatEnd == true, nextHasLeftBar, nextM?.timeSignatureChange,
-                    shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: mDefaultSlots, mDefaultSlots,
-                    chordTf, bravuraTf
-                )
+                    shift, targetFifths, song.originalFifths, annByMeasure[m.number].orEmpty(), grids[m.number] ?: mDefaultSlots, mDefaultSlots, chordTf, bravuraTf)
                 curX += cellW
             }
             y += rowH + 7f
         }
-        pdf.finishPage(page)
-        return pageNum
+        pdf.finishPage(page); return pageNum
     }
 
     private fun drawHeader(canvas: Canvas, song: ParsedSong, tf: Typeface, bravuraTf: Typeface): Float {
@@ -176,9 +160,7 @@ object PdfExporter {
         val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 11.5f; color = Color.DKGRAY }
         canvas.drawText(song.title, PAGE_W / 2f, MARGIN_TOP + 14f, titleP)
         val metaY = MARGIN_TOP + 30f
-        if (song.style.isNotBlank() || song.tempo != null) {
-            ChordRenderer.drawTempoMark(canvas, song.style, song.tempo, song.tempoBeatUnit, song.tempoBeatDot, MARGIN_X, metaY, 11.5f, tf, bravuraTf, Color.DKGRAY)
-        }
+        if (song.style.isNotBlank() || song.tempo != null) ChordRenderer.drawTempoMark(canvas, song.style, song.tempo, song.tempoBeatUnit, song.tempoBeatDot, MARGIN_X, metaY, 11.5f, tf, bravuraTf, Color.DKGRAY)
         if (song.composer.isNotBlank()) { metaP.textAlign = Paint.Align.RIGHT; canvas.drawText(song.composer, PAGE_W - MARGIN_X, metaY, metaP) }
         return metaY + 12f
     }
@@ -200,44 +182,44 @@ object PdfExporter {
         val dotY1 = barTop + barH * 0.38f; val dotY2 = barTop + barH * 0.62f
 
         val leftBarX = when { prevHasRepeatEnd -> x + 2.5f; isFirstCol -> x + 0.8f; else -> x + 0.5f }
-        var leftBarExtent = 2.5f
-        when {
-            m.repeatStart -> {
-                canvas.drawRect(leftBarX, barTop, leftBarX + thickW, barBot, fillP)
-                canvas.drawRect(leftBarX, barTop, leftBarX + thickW + wingLen, barTop + 1.3f, fillP)
-                canvas.drawRect(leftBarX, barBot - 1.3f, leftBarX + thickW + wingLen, barBot, fillP)
-                val thinX = leftBarX + thickW + thinGap
-                canvas.drawLine(thinX, barTop, thinX, barBot, lineP)
-                canvas.drawCircle(thinX + 5.4f, dotY1, dotR, fillP); canvas.drawCircle(thinX + 5.4f, dotY2, dotR, fillP)
-                leftBarExtent = (thinX - x) + 9f
+        var leftBarExtent = if (m.noLeftBar) 0f else 2.5f
+        if (!m.noLeftBar) {
+            when {
+                m.repeatStart -> {
+                    canvas.drawRect(leftBarX, barTop, leftBarX + thickW, barBot, fillP)
+                    canvas.drawRect(leftBarX, barTop, leftBarX + thickW + wingLen, barTop + 1.3f, fillP)
+                    canvas.drawRect(leftBarX, barBot - 1.3f, leftBarX + thickW + wingLen, barBot, fillP)
+                    val thinX = leftBarX + thickW + thinGap
+                    canvas.drawLine(thinX, barTop, thinX, barBot, lineP)
+                    canvas.drawCircle(thinX + 5.4f, dotY1, dotR, fillP); canvas.drawCircle(thinX + 5.4f, dotY2, dotR, fillP)
+                    leftBarExtent = (thinX - x) + 9f
+                }
+                m.doubleBarStart -> { canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); canvas.drawLine(leftBarX + 3.5f, barTop, leftBarX + 3.5f, barBot, lineP); leftBarExtent = (leftBarX - x) + 6f }
+                isFirstCol -> { canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); leftBarExtent = (leftBarX - x) + 2.5f }
             }
-            m.doubleBarStart -> {
-                canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); canvas.drawLine(leftBarX + 3.5f, barTop, leftBarX + 3.5f, barBot, lineP)
-                leftBarExtent = (leftBarX - x) + 6f
-            }
-            isFirstCol -> { canvas.drawLine(leftBarX, barTop, leftBarX, barBot, lineP); leftBarExtent = (leftBarX - x) + 2.5f }
         }
 
         val rightEdge = if (isLastCol) x + w - 1f else x + w
         val repeatEndOuterX = x + w - (if (isLastCol) 1f else 2f)
-        when {
-            m.repeatEnd -> {
-                canvas.drawRect(repeatEndOuterX - thickW, barTop, repeatEndOuterX, barBot, fillP)
-                canvas.drawRect(repeatEndOuterX - thickW - wingLen, barTop, repeatEndOuterX, barTop + 1.3f, fillP)
-                canvas.drawRect(repeatEndOuterX - thickW - wingLen, barBot - 1.3f, repeatEndOuterX, barBot, fillP)
-                val thinX = repeatEndOuterX - thickW - thinGap
-                canvas.drawLine(thinX, barTop, thinX, barBot, lineP)
-                canvas.drawCircle(thinX - 5.4f, dotY1, dotR, fillP); canvas.drawCircle(thinX - 5.4f, dotY2, dotR, fillP)
+        if (!m.noRightBar) {
+            when {
+                m.repeatEnd -> {
+                    canvas.drawRect(repeatEndOuterX - thickW, barTop, repeatEndOuterX, barBot, fillP)
+                    canvas.drawRect(repeatEndOuterX - thickW - wingLen, barTop, repeatEndOuterX, barTop + 1.3f, fillP)
+                    canvas.drawRect(repeatEndOuterX - thickW - wingLen, barBot - 1.3f, repeatEndOuterX, barBot, fillP)
+                    val thinX = repeatEndOuterX - thickW - thinGap
+                    canvas.drawLine(thinX, barTop, thinX, barBot, lineP)
+                    canvas.drawCircle(thinX - 5.4f, dotY1, dotR, fillP); canvas.drawCircle(thinX - 5.4f, dotY2, dotR, fillP)
+                }
+                m.finalBarEnd -> { canvas.drawRect(rightEdge - thickW, barTop, rightEdge, barBot, fillP); canvas.drawLine(rightEdge - thickW - 2.6f, barTop, rightEdge - thickW - 2.6f, barBot, lineP) }
+                m.doubleBarEnd -> if (!nextHasLeftBar) { canvas.drawLine(rightEdge - 3.5f, barTop, rightEdge - 3.5f, barBot, lineP); canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP) }
+                !nextHasLeftBar -> canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP)
             }
-            m.finalBarEnd -> { canvas.drawRect(rightEdge - thickW, barTop, rightEdge, barBot, fillP); canvas.drawLine(rightEdge - thickW - 2.6f, barTop, rightEdge - thickW - 2.6f, barBot, lineP) }
-            m.doubleBarEnd -> if (!nextHasLeftBar) { canvas.drawLine(rightEdge - 3.5f, barTop, rightEdge - 3.5f, barBot, lineP); canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP) }
-            !nextHasLeftBar -> canvas.drawLine(rightEdge, barTop, rightEdge, barBot, lineP)
         }
 
-        var rightPad = when { m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
-        if (nextTimeSig != null) {
-            val maxTsW = 18f
-            val tsW = ChordRenderer.measureTimeSignatureWidth(nextTimeSig.first, nextTimeSig.second, barH, chordTf, maxTsW)
+        var rightPad = when { m.noRightBar -> 1f; m.repeatEnd -> 17f; m.finalBarEnd -> 9f; m.doubleBarEnd -> 8f; else -> 5f }
+        if (nextTimeSig != null && !m.noRightBar) {
+            val maxTsW = 18f; val tsW = ChordRenderer.measureTimeSignatureWidth(nextTimeSig.first, nextTimeSig.second, barH, chordTf, maxTsW)
             ChordRenderer.drawTimeSignature(canvas, nextTimeSig.first, nextTimeSig.second, (x + w) - rightPad - tsW / 2f, barTop, barBot, chordTf, Color.BLACK, maxTsW)
             rightPad += tsW + 3.5f
         }
@@ -245,26 +227,21 @@ object PdfExporter {
         val staffEntries = ChartEditorOps.parseBeatTexts(m.staffText)
         val legacyStaff = staffEntries.filter { it.beatSlot == null }.joinToString(" ") { it.text }.ifBlank { null }
         val anchoredStaff = staffEntries.filter { it.beatSlot != null }
-
         val botEntries = ChartEditorOps.parseBeatTexts(m.bottomText)
         val legacyBot = botEntries.filter { it.beatSlot == null }.joinToString(" ") { it.text }.ifBlank { null }
         val anchoredBot = botEntries.filter { it.beatSlot != null }
 
-        val gridLeft = x + maxOf(leftBarExtent, if (prevHasRepeatEnd) 6f else 4f)
-        val gridRight = (x + w - rightPad).coerceAtLeast(gridLeft + 10f)
-        val safeBeats = beatCount.coerceAtLeast(1)
-        val beatSlotW = (gridRight - gridLeft) / safeBeats
+        val gridLeft = x + maxOf(leftBarExtent, if (prevHasRepeatEnd) 6f else if (m.noLeftBar) 1f else 4f)
+        val gridRight = (x + w - rightPad).coerceAtLeast(gridLeft + 8f)
+        val safeBeats = beatCount.coerceAtLeast(1); val beatSlotW = (gridRight - gridLeft) / safeBeats
 
         val hasLeftMarks = m.rehearsalMark != null || m.hasSegno || m.hasCoda || m.hasFermata || legacyStaff != null
         if (marksBand > 0f) {
-            if (hasLeftMarks) {
-                ChordRenderer.drawTopStrip(canvas, m.rehearsalMark, m.hasSegno, m.hasCoda, legacyStaff, x + 1.5f, x + w - 2f, y, y + marksBand - 1.5f, chordTf, bravuraTf, Color.BLACK, Color.WHITE, crimson, m.hasFermata)
-            }
+            if (hasLeftMarks) ChordRenderer.drawTopStrip(canvas, m.rehearsalMark, m.hasSegno, m.hasCoda, legacyStaff, x + 1.5f, x + w - 2f, y, y + marksBand - 1.5f, chordTf, bravuraTf, Color.BLACK, Color.WHITE, crimson, m.hasFermata)
             if (anchoredStaff.isNotEmpty()) {
                 val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = (marksBand * 0.78f).coerceAtLeast(8.5f); color = crimson }
                 anchoredStaff.forEach { entry ->
-                    val sIdx = (entry.beatSlot ?: 0).coerceIn(0, safeBeats - 1)
-                    val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
+                    val sIdx = (entry.beatSlot ?: 0).coerceIn(0, safeBeats - 1); val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
                     canvas.drawText(entry.text, gridLeft + sIdx * beatSlotW + 1f, y + marksBand / 2f - (tb.top + tb.bottom) / 2f, txtP)
                 }
             }
@@ -274,53 +251,36 @@ object PdfExporter {
         drawEndingBracket(canvas, m, x, w, barTop, isFirstCol, prevHasRepeatEnd, repeatEndOuterX, lineP, chordTf)
 
         if (anns.isNotEmpty() && annBand > 0f) {
-            val annTop = y + marksBand
-            val annBoxH = (annBand - 1.5f).coerceAtLeast(10f)
+            val annTop = y + marksBand; val annBoxH = (annBand - 1.5f).coerceAtLeast(10f)
             val tieP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = crimson; style = Paint.Style.STROKE; strokeWidth = 1.2f }
-            val slotW = (gridRight - gridLeft).coerceAtLeast(12f) / slotCount.coerceAtLeast(1)
+            val slotW = (gridRight - gridLeft).coerceAtLeast(8f) / slotCount.coerceAtLeast(1)
             anns.forEach { ann ->
                 val slotLeft = gridLeft + ann.slotIndex * slotW
                 ChordRenderer.drawRhythmSymbol(canvas, ann.symbolType, ann.hasDot, slotLeft, annTop, slotW, annBoxH, bravuraTf, crimson)
                 if (ann.hasTieToNext) {
                     val cx = slotLeft + slotW / 2f; val tieY = annTop + annBoxH * 0.90f
-                    val path = Path().apply { moveTo(cx + 2f, tieY); quadTo(cx + slotW * 0.5f, tieY + 3.5f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), tieY) }
-                    canvas.drawPath(path, tieP)
+                    canvas.drawPath(Path().apply { moveTo(cx + 2f, tieY); quadTo(cx + slotW * 0.5f, tieY + 3.5f, (cx + slotW - 2f).coerceAtMost(x + w - 4f), tieY) }, tieP)
                 }
             }
         }
 
         val slashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 2.3f; strokeCap = Paint.Cap.ROUND }
         when (m.repeatMode) {
-            MeasureRepeatMode.ONE_BAR -> {
-                val cx = x + w / 2f
-                canvas.drawLine(cx - 6.5f, midY + 7.5f, cx + 6.5f, midY - 7.5f, slashP)
-                canvas.drawCircle(cx - 6.5f, midY - 3.5f, 2.3f, fillP); canvas.drawCircle(cx + 6.5f, midY + 3.5f, 2.3f, fillP)
-            }
-            MeasureRepeatMode.TWO_BAR_SECOND -> {
-                val cx = if (isFirstCol) x + w / 2f else x
-                if (!isFirstCol) canvas.drawRect(cx - 8f, midY - 10.5f, cx + 8f, midY + 10.5f, maskP)
-                canvas.drawLine(cx - 7.5f, midY + 8.5f, cx + 1f, midY - 8.5f, slashP); canvas.drawLine(cx - 1f, midY + 8.5f, cx + 7.5f, midY - 8.5f, slashP)
-                canvas.drawCircle(cx - 8.2f, midY - 3.5f, 2.3f, fillP); canvas.drawCircle(cx + 8.2f, midY + 3.5f, 2.3f, fillP)
-            }
+            MeasureRepeatMode.ONE_BAR -> { val cx = x + w / 2f; canvas.drawLine(cx - 6.5f, midY + 7.5f, cx + 6.5f, midY - 7.5f, slashP); canvas.drawCircle(cx - 6.5f, midY - 3.5f, 2.3f, fillP); canvas.drawCircle(cx + 6.5f, midY + 3.5f, 2.3f, fillP) }
+            MeasureRepeatMode.TWO_BAR_SECOND -> { val cx = if (isFirstCol) x + w / 2f else x; if (!isFirstCol) canvas.drawRect(cx - 8f, midY - 10.5f, cx + 8f, midY + 10.5f, maskP); canvas.drawLine(cx - 7.5f, midY + 8.5f, cx + 1f, midY - 8.5f, slashP); canvas.drawLine(cx - 1f, midY + 8.5f, cx + 7.5f, midY - 8.5f, slashP); canvas.drawCircle(cx - 8.2f, midY - 3.5f, 2.3f, fillP); canvas.drawCircle(cx + 8.2f, midY + 3.5f, 2.3f, fillP) }
             MeasureRepeatMode.TWO_BAR_FIRST -> {}
             MeasureRepeatMode.NONE -> {
                 val chords = m.chords.map { ChordTransposer.transposeSymbol(it.chord, shift, targetFifths, sourceFifths) }
-                if (chords.isNotEmpty()) {
-                    ChordRenderer.drawMeasureChords(canvas, chords, gridLeft + 2f, gridRight, midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
-                }
+                if (chords.isNotEmpty()) ChordRenderer.drawMeasureChords(canvas, chords, gridLeft + 1f, gridRight, midY, barH, chordTf, bravuraTf, Color.BLACK, hasEndingLabel)
             }
         }
 
         val bottomLegacyLabel = listOfNotNull(legacyBot, m.repeatCountText?.takeIf { it.isNotBlank() }).joinToString(" ").ifBlank { null }
-        if (bottomLegacyLabel != null) {
-            val anchorX = if (m.repeatEnd) repeatEndOuterX else rightEdge - 2f
-            ChordRenderer.drawBottomText(canvas, bottomLegacyLabel, x + 2f, anchorX, barBot + 1.5f, barBot + bottomReserve, chordTf, if (legacyBot != null) crimson else Color.BLACK)
-        }
+        if (bottomLegacyLabel != null) ChordRenderer.drawBottomText(canvas, bottomLegacyLabel, x + 2f, if (m.repeatEnd) repeatEndOuterX else rightEdge - 2f, barBot + 1.5f, barBot + bottomReserve, chordTf, if (legacyBot != null) crimson else Color.BLACK)
         if (anchoredBot.isNotEmpty()) {
             val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = (bottomReserve * 0.72f).coerceAtLeast(8.5f); color = crimson }
             anchoredBot.forEach { entry ->
-                val sIdx = (entry.beatSlot ?: 0).coerceIn(0, safeBeats - 1)
-                val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
+                val sIdx = (entry.beatSlot ?: 0).coerceIn(0, safeBeats - 1); val tb = Rect(); txtP.getTextBounds(entry.text, 0, entry.text.length, tb)
                 canvas.drawText(entry.text, gridLeft + sIdx * beatSlotW + 1f, barBot + 1.5f + bottomReserve / 2f - (tb.top + tb.bottom) / 2f, txtP)
             }
         }
@@ -330,13 +290,12 @@ object PdfExporter {
         canvas: Canvas, m: ParsedMeasure, x: Float, w: Float, barTop: Float,
         isFirstCol: Boolean, prevHasRepeatEnd: Boolean, repeatEndOuterX: Float, lineP: Paint, chordTf: Typeface
     ) {
-        val role = m.endingRole; val num = m.endingNumber
-        if (role == EndingSpanRole.NONE || num == null) return
+        val role = m.endingRole; val num = m.endingNumber; if (role == EndingSpanRole.NONE || num == null) return
         val bracketP = Paint(lineP).apply { strokeWidth = 1.15f }
-        val startX = when { role == EndingSpanRole.MIDDLE || role == EndingSpanRole.STOP -> x; prevHasRepeatEnd -> x + 3.5f; isFirstCol -> x + 0.8f; else -> x + 1.5f }
-        val endX = when { role == EndingSpanRole.START || role == EndingSpanRole.MIDDLE -> x + w; m.repeatEnd -> repeatEndOuterX; else -> x + w - 2f }
+        val startX = when { role == EndingSpanRole.MIDDLE || role == EndingSpanRole.STOP || m.noLeftBar -> x; prevHasRepeatEnd -> x + 3.5f; isFirstCol -> x + 0.8f; else -> x + 1.5f }
+        val endX = when { role == EndingSpanRole.START || role == EndingSpanRole.MIDDLE || m.noRightBar -> x + w; m.repeatEnd -> repeatEndOuterX; else -> x + w - 2f }
         canvas.drawLine(startX, barTop, endX, barTop, bracketP)
-        if (role == EndingSpanRole.START || role == EndingSpanRole.SINGLE) {
+        if ((role == EndingSpanRole.START || role == EndingSpanRole.SINGLE) && !m.noLeftBar) {
             canvas.drawLine(startX, barTop, startX, barTop + 8f, bracketP)
             if (num.isNotBlank()) {
                 val endP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = chordTf; textSize = 10.5f; color = Color.BLACK; isFakeBoldText = true }
@@ -346,20 +305,14 @@ object PdfExporter {
     }
 
     private fun buildRows(measures: List<ParsedMeasure>, barsPerLine: Int, defBarCells: Int): List<List<ParsedMeasure>> {
-        val maxCols = if (barsPerLine >= 8) 8 else 4
-        val rowTargetUnits = maxCols * defBarCells
-        val rows = mutableListOf<List<ParsedMeasure>>()
-        var current = mutableListOf<ParsedMeasure>()
-        var curUnits = 0
+        val maxCols = if (barsPerLine >= 8) 8 else 4; val rowTargetUnits = maxCols * defBarCells
+        val rows = mutableListOf<List<ParsedMeasure>>(); var current = mutableListOf<ParsedMeasure>(); var curUnits = 0
         for (m in measures) {
             val mUnits = m.customCellCount ?: defBarCells
             val hasCustom = m.customCellCount != null || current.any { it.customCellCount != null }
-            if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) {
-                rows.add(current); current = mutableListOf(); curUnits = 0
-            }
+            if (current.isNotEmpty() && (m.startsNewLine || (!hasCustom && current.size >= maxCols) || (hasCustom && curUnits + mUnits > rowTargetUnits))) { rows.add(current); current = mutableListOf(); curUnits = 0 }
             current.add(m); curUnits += mUnits
         }
-        if (current.isNotEmpty()) rows.add(current)
-        return rows
+        if (current.isNotEmpty()) rows.add(current); return rows
     }
 }
