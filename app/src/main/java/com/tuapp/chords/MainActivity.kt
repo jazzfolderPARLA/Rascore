@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by settingsStore.settings.collectAsState()
+            val isSpanish = remember(settings.language) { resolveIsSpanish(settings.language) }
+            val latestIsEs by rememberUpdatedState(isSpanish)
             val colorScheme = if (settings.theme == ReadingTheme.DARK_STAGE) DarkStageColors else WarmPaperColors
 
             LaunchedEffect(Unit) {
@@ -107,297 +109,323 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MaterialTheme(colorScheme = colorScheme) {
-                var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
-                var isBusy by remember { mutableStateOf(false) }
-                var activeBackupJob by remember { mutableStateOf<Job?>(null) }
-                var pendingFolderUri by remember { mutableStateOf<Uri?>(null) }
-                var pendingExport by remember { mutableStateOf<ExportRequest?>(null) }
-                var pendingImportSetlistId by remember { mutableStateOf<Long?>(null) }
-                var pendingImportFolderSetlistId by remember { mutableStateOf<Long?>(null) }
-                val scope = rememberCoroutineScope()
+            CompositionLocalProvider(LocalIsSpanish provides isSpanish) {
+                MaterialTheme(colorScheme = colorScheme) {
+                    var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
+                    var isBusy by remember { mutableStateOf(false) }
+                    var activeBackupJob by remember { mutableStateOf<Job?>(null) }
+                    var pendingFolderUri by remember { mutableStateOf<Uri?>(null) }
+                    var pendingExport by remember { mutableStateOf<ExportRequest?>(null) }
+                    var pendingImportSetlistId by remember { mutableStateOf<Long?>(null) }
+                    var pendingImportFolderSetlistId by remember { mutableStateOf<Long?>(null) }
+                    val scope = rememberCoroutineScope()
 
-                val openFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-                    val targetSetlistId = pendingImportSetlistId
-                    pendingImportSetlistId = null
-                    if (uris.isNotEmpty()) {
-                        isBusy = true
-                        scope.launch {
-                            val res = if (targetSetlistId != null) {
-                                importManager.importDocumentsIntoSetlist(uris, targetSetlistId)
-                            } else {
-                                importManager.importDocuments(uris)
-                            }
-                            isBusy = false
-                            val msg = when {
-                                targetSetlistId != null -> "Importadas ${res.songsImported} canciones al setlist"
-                                res.setlistsImported > 0 -> "Importadas ${res.songsImported} canciones y ${res.setlistsImported} setlist(s)"
-                                else -> "Importadas ${res.songsImported} canciones"
-                            }
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-
-                val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    val targetSetlistId = pendingImportFolderSetlistId
-                    pendingImportFolderSetlistId = null
-                    if (uri != null) {
-                        if (targetSetlistId != null) {
+                    val openFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                        val targetSetlistId = pendingImportSetlistId
+                        pendingImportSetlistId = null
+                        if (uris.isNotEmpty()) {
                             isBusy = true
                             scope.launch {
-                                val res = importManager.importFolderIntoSetlist(uri, targetSetlistId)
+                                val res = if (targetSetlistId != null) {
+                                    importManager.importDocumentsIntoSetlist(uris, targetSetlistId)
+                                } else {
+                                    importManager.importDocuments(uris)
+                                }
                                 isBusy = false
-                                Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones al setlist", Toast.LENGTH_LONG).show()
+                                val es = latestIsEs
+                                val msg = when {
+                                    targetSetlistId != null -> trS(es, "Importadas ${res.songsImported} canciones al setlist", "Imported ${res.songsImported} songs to setlist")
+                                    res.setlistsImported > 0 -> trS(es, "Importadas ${res.songsImported} canciones y ${res.setlistsImported} setlist(s)", "Imported ${res.songsImported} songs and ${res.setlistsImported} setlist(s)")
+                                    else -> trS(es, "Importadas ${res.songsImported} canciones", "Imported ${res.songsImported} songs")
+                                }
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                             }
-                        } else {
-                            pendingFolderUri = uri
                         }
                     }
-                }
 
-                val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
-                    val req = pendingExport; pendingExport = null
-                    if (outUri != null && req != null) {
-                        isBusy = true
-                        scope.launch {
-                            val res = when (req) {
-                                is ExportRequest.SetlistIndexPdf -> {
-                                    val items = req.items ?: resolveOrderedSetlistItems(database, req.setlist)
-                                    PdfExporter.exportSetlistIndexPdf(this@MainActivity, req.setlist.name, items, settings.instrument, outUri)
+                    val openFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                        val targetSetlistId = pendingImportFolderSetlistId
+                        pendingImportFolderSetlistId = null
+                        if (uri != null) {
+                            if (targetSetlistId != null) {
+                                isBusy = true
+                                scope.launch {
+                                    val res = importManager.importFolderIntoSetlist(uri, targetSetlistId)
+                                    isBusy = false
+                                    val es = latestIsEs
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        trS(es, "Importadas ${res.songsImported} canciones al setlist", "Imported ${res.songsImported} songs to setlist"),
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
-                                is ExportRequest.SongPdf -> PdfExporter.exportToPdf(this@MainActivity, database, listOf(PdfSongInput(req.song, req.shift, req.fifths)), settings.instrument, outUri)
-                                is ExportRequest.SetlistPdf -> {
-                                    val entries = (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map {
-                                        PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths)
+                            } else {
+                                pendingFolderUri = uri
+                            }
+                        }
+                    }
+
+                    val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { outUri ->
+                        val req = pendingExport; pendingExport = null
+                        if (outUri != null && req != null) {
+                            isBusy = true
+                            scope.launch {
+                                val res = when (req) {
+                                    is ExportRequest.SetlistIndexPdf -> {
+                                        val items = req.items ?: resolveOrderedSetlistItems(database, req.setlist)
+                                        PdfExporter.exportSetlistIndexPdf(this@MainActivity, req.setlist.name, items, settings.instrument, outUri)
                                     }
-                                    PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
+                                    is ExportRequest.SongPdf -> PdfExporter.exportToPdf(this@MainActivity, database, listOf(PdfSongInput(req.song, req.shift, req.fifths)), settings.instrument, outUri)
+                                    is ExportRequest.SetlistPdf -> {
+                                        val entries = (req.items ?: resolveOrderedSetlistItems(database, req.setlist)).map {
+                                            PdfSongInput(it.song, it.item.transposeSemitones, it.item.targetFifths)
+                                        }
+                                        PdfExporter.exportToPdf(this@MainActivity, database, entries, settings.instrument, outUri)
+                                    }
+                                    else -> Result.success(Unit)
                                 }
-                                else -> Result.success(Unit)
+                                isBusy = false
+                                val es = latestIsEs
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (res.isSuccess) trS(es, "PDF exportado", "PDF exported") else trS(es, "Error PDF: ${res.exceptionOrNull()?.localizedMessage}", "PDF error: ${res.exceptionOrNull()?.localizedMessage}"),
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            isBusy = false
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (res.isSuccess) "PDF exportado" else "Error PDF: ${res.exceptionOrNull()?.localizedMessage}",
-                                Toast.LENGTH_LONG
-                            ).show()
                         }
                     }
-                }
 
-                val exportXmlLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { outUri ->
-                    val req = pendingExport; pendingExport = null
-                    if (outUri != null && req is ExportRequest.SongXml) {
-                        isBusy = true
-                        scope.launch {
-                            val res = MusicXmlExporter.exportSongAsMusicXml(this@MainActivity, req.song, req.shift, req.fifths, settings.instrument, outUri)
-                            isBusy = false
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (res.isSuccess) "MusicXML exportado" else "Error XML: ${res.exceptionOrNull()?.localizedMessage}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
-
-                val exportZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
-                    val req = pendingExport; pendingExport = null
-                    if (outUri != null && req != null) {
-                        isBusy = true
-                        scope.launch {
-                            val res = when (req) {
-                                is ExportRequest.SetlistXmlZip -> MusicXmlExporter.exportSetlistSongsAsMusicXmlZip(
-                                    this@MainActivity, req.items ?: resolveOrderedSetlistItems(database, req.setlist), settings.instrument, outUri
-                                )
-                                is ExportRequest.SetlistBundle -> SetlistExporter.exportSetlistToZip(
-                                    this@MainActivity, database, req.setlist, req.items ?: resolveOrderedSetlistItems(database, req.setlist), outUri
-                                )
-                                else -> Result.success(Unit)
+                    val exportXmlLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/xml")) { outUri ->
+                        val req = pendingExport; pendingExport = null
+                        if (outUri != null && req is ExportRequest.SongXml) {
+                            isBusy = true
+                            scope.launch {
+                                val res = MusicXmlExporter.exportSongAsMusicXml(this@MainActivity, req.song, req.shift, req.fifths, settings.instrument, outUri)
+                                isBusy = false
+                                val es = latestIsEs
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (res.isSuccess) trS(es, "MusicXML exportado", "MusicXML exported") else trS(es, "Error XML: ${res.exceptionOrNull()?.localizedMessage}", "XML error: ${res.exceptionOrNull()?.localizedMessage}"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                            isBusy = false
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (res.isSuccess) "ZIP exportado" else "Error ZIP: ${res.exceptionOrNull()?.localizedMessage}",
-                                Toast.LENGTH_SHORT
-                            ).show()
                         }
                     }
-                }
 
-                val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
-                    if (outUri != null) {
-                        isBusy = true
-                        val job = scope.launch {
-                            val res = BackupManager.exportFullBackup(this@MainActivity, database, outUri)
-                            isBusy = false
-                            activeBackupJob = null
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (res.isSuccess) "Copia de seguridad guardada" else "Error: ${res.exceptionOrNull()?.localizedMessage}",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                        activeBackupJob = job
-                    }
-                }
-
-                val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { inUri ->
-                    if (inUri != null) {
-                        isBusy = true
-                        val job = scope.launch {
-                            val res = BackupManager.restoreFullBackup(this@MainActivity, database, inUri)
-                            isBusy = false
-                            activeBackupJob = null
-                            val msg = res.fold(
-                                onSuccess = { r -> "Restauradas ${r.songsRestored} canciones y ${r.setlistsRestored} setlists" },
-                                onFailure = { e -> "Error al restaurar: ${e.localizedMessage}" }
-                            )
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        }
-                        activeBackupJob = job
-                    }
-                }
-
-                fun safeFile(name: String) = name.replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]"), "_").take(45)
-
-                fun saveBackupToDownloads(rawName: String) {
-                    val clean = if (rawName.endsWith(".zip", ignoreCase = true)) rawName else "$rawName.zip"
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        isBusy = true
-                        val job = scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                val values = ContentValues().apply {
-                                    put(MediaStore.Downloads.DISPLAY_NAME, clean)
-                                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
-                                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RaScore")
+                    val exportZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
+                        val req = pendingExport; pendingExport = null
+                        if (outUri != null && req != null) {
+                            isBusy = true
+                            scope.launch {
+                                val res = when (req) {
+                                    is ExportRequest.SetlistXmlZip -> MusicXmlExporter.exportSetlistSongsAsMusicXmlZip(
+                                        this@MainActivity, req.items ?: resolveOrderedSetlistItems(database, req.setlist), settings.instrument, outUri
+                                    )
+                                    is ExportRequest.SetlistBundle -> SetlistExporter.exportSetlistToZip(
+                                        this@MainActivity, database, req.setlist, req.items ?: resolveOrderedSetlistItems(database, req.setlist), outUri
+                                    )
+                                    else -> Result.success(Unit)
                                 }
-                                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                                    ?: return@withContext Result.failure(IllegalStateException("No se pudo crear el archivo en Descargas"))
-                                val backupRes = BackupManager.exportFullBackup(this@MainActivity, database, uri)
-                                if (backupRes.isFailure) runCatching { contentResolver.delete(uri, null, null) }
-                                backupRes
+                                isBusy = false
+                                val es = latestIsEs
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (res.isSuccess) trS(es, "ZIP exportado", "ZIP exported") else trS(es, "Error ZIP: ${res.exceptionOrNull()?.localizedMessage}", "ZIP error: ${res.exceptionOrNull()?.localizedMessage}"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                            isBusy = false
-                            activeBackupJob = null
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (res.isSuccess) "Copia guardada en Descargas/RaScore/$clean" else "Error: ${res.exceptionOrNull()?.localizedMessage}",
-                                Toast.LENGTH_LONG
-                            ).show()
                         }
-                        activeBackupJob = job
-                    } else {
-                        createBackupLauncher.launch(clean)
                     }
-                }
 
-                BackHandler(enabled = currentRoute != AppRoute.Home) {
-                    currentRoute = when (val route = currentRoute) {
-                        is AppRoute.SetlistPager -> AppRoute.SetlistDetail(route.setlistId)
-                        is AppRoute.SetlistDetail, is AppRoute.LibraryPager, is AppRoute.Settings -> AppRoute.Home
-                        AppRoute.Home -> AppRoute.Home
+                    val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { outUri ->
+                        if (outUri != null) {
+                            isBusy = true
+                            val job = scope.launch {
+                                val res = BackupManager.exportFullBackup(this@MainActivity, database, outUri)
+                                isBusy = false
+                                activeBackupJob = null
+                                val es = latestIsEs
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (res.isSuccess) trS(es, "Copia de seguridad guardada", "Backup saved") else trS(es, "Error: ${res.exceptionOrNull()?.localizedMessage}", "Error: ${res.exceptionOrNull()?.localizedMessage}"),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            activeBackupJob = job
+                        }
                     }
-                }
 
-                when (val route = currentRoute) {
-                    AppRoute.Home -> HomeScreen(
-                        database = database, settings = settings, isImporting = isBusy,
-                        onOpenSongAtIndex = { list, idx -> currentRoute = AppRoute.LibraryPager(list, idx) },
-                        onOpenSetlist = { currentRoute = AppRoute.SetlistDetail(it.id) },
-                        onOpenSettings = { currentRoute = AppRoute.Settings },
-                        onSongsSortChange = { settingsStore.setSongsSortMode(it) },
-                        onSetlistsSortChange = { settingsStore.setSetlistsSortMode(it) },
-                        onImportFilesClick = { pendingImportSetlistId = null; openFilesLauncher.launch(arrayOf("*/*")) },
-                        onImportFolderClick = { pendingImportFolderSetlistId = null; openFolderLauncher.launch(null) },
-                        onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
-                        onExportSongXml = { s -> pendingExport = ExportRequest.SongXml(s); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") },
-                        onExportSetlistPdf = { sl -> pendingExport = ExportRequest.SetlistPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
-                        onExportSetlistIndexPdf = { sl -> pendingExport = ExportRequest.SetlistIndexPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
-                        onExportSetlistXmlZip = { sl -> pendingExport = ExportRequest.SetlistXmlZip(sl); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
-                        onExportSetlistBundle = { sl -> pendingExport = ExportRequest.SetlistBundle(sl); exportZipLauncher.launch("${safeFile(sl.name)}.zip") }
-                    )
+                    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { inUri ->
+                        if (inUri != null) {
+                            isBusy = true
+                            val job = scope.launch {
+                                val res = BackupManager.restoreFullBackup(this@MainActivity, database, inUri)
+                                isBusy = false
+                                activeBackupJob = null
+                                val es = latestIsEs
+                                val msg = res.fold(
+                                    onSuccess = { r -> trS(es, "Restauradas ${r.songsRestored} canciones y ${r.setlistsRestored} setlists", "Restored ${r.songsRestored} songs and ${r.setlistsRestored} setlists") },
+                                    onFailure = { e -> trS(es, "Error al restaurar: ${e.localizedMessage}", "Restore error: ${e.localizedMessage}") }
+                                )
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            }
+                            activeBackupJob = job
+                        }
+                    }
 
-                    AppRoute.Settings -> SettingsScreen(
-                        settings = settings,
-                        isBackingUp = isBusy,
-                        onBack = { currentRoute = AppRoute.Home },
-                        onSelectTheme = { settingsStore.setTheme(it) },
-                        onSelectInstrument = { settingsStore.setInstrument(it) },
-                        onCreateBackupClick = { fileName ->
-                            val clean = if (fileName.endsWith(".zip", ignoreCase = true)) fileName else "$fileName.zip"
+                    fun safeFile(name: String) = name.replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]"), "_").take(45)
+
+                    fun saveBackupToDownloads(rawName: String) {
+                        val clean = if (rawName.endsWith(".zip", ignoreCase = true)) rawName else "$rawName.zip"
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            isBusy = true
+                            val job = scope.launch {
+                                val es = latestIsEs
+                                val res = withContext(Dispatchers.IO) {
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.Downloads.DISPLAY_NAME, clean)
+                                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                                        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RaScore")
+                                    }
+                                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                        ?: return@withContext Result.failure(IllegalStateException(trS(es, "No se pudo crear el archivo en Descargas", "Could not create file in Downloads")))
+                                    val backupRes = BackupManager.exportFullBackup(this@MainActivity, database, uri)
+                                    if (backupRes.isFailure) runCatching { contentResolver.delete(uri, null, null) }
+                                    backupRes
+                                }
+                                isBusy = false
+                                activeBackupJob = null
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (res.isSuccess) trS(es, "Copia guardada en Descargas/RaScore/$clean", "Backup saved in Downloads/RaScore/$clean") else "Error: ${res.exceptionOrNull()?.localizedMessage}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            activeBackupJob = job
+                        } else {
                             createBackupLauncher.launch(clean)
-                        },
-                        onSaveBackupToDownloads = { fileName -> saveBackupToDownloads(fileName) },
-                        onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
-                        onCancelBackupClick = {
-                            activeBackupJob?.cancel()
-                            activeBackupJob = null
-                            isBusy = false
-                            Toast.makeText(this@MainActivity, "Operación cancelada", Toast.LENGTH_SHORT).show()
                         }
-                    )
+                    }
 
-                    is AppRoute.LibraryPager -> LibraryPagerViewer(
-                        songs = route.orderedSongs, initialIndex = route.initialIndex,
-                        database = database, settings = settings, onBack = { currentRoute = AppRoute.Home },
-                        onExportPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
-                        onExportXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
-                    )
-
-                    is AppRoute.SetlistDetail -> SetlistDetailScreen(
-                        setlistId = route.setlistId,
-                        database = database,
-                        isBusy = isBusy,
-                        onBack = { currentRoute = AppRoute.Home },
-                        onOpenSongAtIndex = { ordered, index -> currentRoute = AppRoute.SetlistPager(route.setlistId, ordered, index) },
-                        onImportFilesToSetlist = { targetId ->
-                            pendingImportSetlistId = targetId
-                            openFilesLauncher.launch(arrayOf("*/*"))
-                        },
-                        onImportFolderToSetlist = { targetId ->
-                            pendingImportFolderSetlistId = targetId
-                            openFolderLauncher.launch(null)
-                        },
-                        onExportSetlistBundle = { sl, items -> pendingExport = ExportRequest.SetlistBundle(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}.zip") },
-                        onExportSetlistPdf = { sl, items -> pendingExport = ExportRequest.SetlistPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
-                        onExportSetlistIndexPdf = { sl, items -> pendingExport = ExportRequest.SetlistIndexPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}_Lista.pdf") },
-                        onExportSetlistXmlZip = { sl, items -> pendingExport = ExportRequest.SetlistXmlZip(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
-                        onExportSongPdf = { d -> pendingExport = ExportRequest.SongPdf(d.song, d.item.transposeSemitones, d.item.targetFifths); exportPdfLauncher.launch("${safeFile(d.song.title)}.pdf") },
-                        onExportSongXml = { d -> pendingExport = ExportRequest.SongXml(d.song, d.item.transposeSemitones, d.item.targetFifths); exportXmlLauncher.launch("${safeFile(d.song.title)}.musicxml") }
-                    )
-
-                    is AppRoute.SetlistPager -> SetlistPagerScreen(
-                        songsInSetlist = route.orderedSongs, initialSongIndex = route.initialIndex,
-                        database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) },
-                        onExportSongPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
-                        onExportSongXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
-                    )
-                }
-
-                pendingFolderUri?.let { treeUri ->
-                    AlertDialog(
-                        onDismissRequest = { pendingFolderUri = null }, title = { Text("Importar carpeta") },
-                        text = { Text("¿Quieres crear también un Setlist automático con las canciones de esta carpeta?") },
-                        confirmButton = {
-                            Button(onClick = {
-                                pendingFolderUri = null; isBusy = true
-                                scope.launch {
-                                    val res = importManager.importFolderCollection(treeUri, true); isBusy = false
-                                    Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones y creado el Setlist", Toast.LENGTH_LONG).show()
-                                }
-                            }) { Text("Sí, crear Setlist") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = {
-                                pendingFolderUri = null; isBusy = true
-                                scope.launch {
-                                    val res = importManager.importFolderCollection(treeUri, false); isBusy = false
-                                    Toast.makeText(this@MainActivity, "Importadas ${res.songsImported} canciones a Biblioteca", Toast.LENGTH_LONG).show()
-                                }
-                            }) { Text("Solo Biblioteca") }
+                    BackHandler(enabled = currentRoute != AppRoute.Home) {
+                        currentRoute = when (val route = currentRoute) {
+                            is AppRoute.SetlistPager -> AppRoute.SetlistDetail(route.setlistId)
+                            is AppRoute.SetlistDetail, is AppRoute.LibraryPager, AppRoute.Settings -> AppRoute.Home
+                            AppRoute.Home -> AppRoute.Home
                         }
-                    )
+                    }
+
+                    when (val route = currentRoute) {
+                        AppRoute.Home -> HomeScreen(
+                            database = database, settings = settings, isImporting = isBusy,
+                            onOpenSongAtIndex = { list, idx -> currentRoute = AppRoute.LibraryPager(list, idx) },
+                            onOpenSetlist = { currentRoute = AppRoute.SetlistDetail(it.id) },
+                            onOpenSettings = { currentRoute = AppRoute.Settings },
+                            onSongsSortChange = { settingsStore.setSongsSortMode(it) },
+                            onSetlistsSortChange = { settingsStore.setSetlistsSortMode(it) },
+                            onImportFilesClick = { pendingImportSetlistId = null; openFilesLauncher.launch(arrayOf("*/*")) },
+                            onImportFolderClick = { pendingImportFolderSetlistId = null; openFolderLauncher.launch(null) },
+                            onExportSongPdf = { s -> pendingExport = ExportRequest.SongPdf(s); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                            onExportSongXml = { s -> pendingExport = ExportRequest.SongXml(s); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") },
+                            onExportSetlistPdf = { sl -> pendingExport = ExportRequest.SetlistPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                            onExportSetlistIndexPdf = { sl -> pendingExport = ExportRequest.SetlistIndexPdf(sl); exportPdfLauncher.launch("${safeFile(sl.name)}_List.pdf") },
+                            onExportSetlistXmlZip = { sl -> pendingExport = ExportRequest.SetlistXmlZip(sl); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
+                            onExportSetlistBundle = { sl -> pendingExport = ExportRequest.SetlistBundle(sl); exportZipLauncher.launch("${safeFile(sl.name)}.zip") }
+                        )
+
+                        AppRoute.Settings -> SettingsScreen(
+                            settings = settings,
+                            isBackingUp = isBusy,
+                            onBack = { currentRoute = AppRoute.Home },
+                            onSelectTheme = { settingsStore.setTheme(it) },
+                            onSelectInstrument = { settingsStore.setInstrument(it) },
+                            onSelectLanguage = { settingsStore.setLanguage(it) },
+                            onCreateBackupClick = { fileName ->
+                                val clean = if (fileName.endsWith(".zip", ignoreCase = true)) fileName else "$fileName.zip"
+                                createBackupLauncher.launch(clean)
+                            },
+                            onSaveBackupToDownloads = { fileName -> saveBackupToDownloads(fileName) },
+                            onRestoreBackupClick = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
+                            onCancelBackupClick = {
+                                activeBackupJob?.cancel()
+                                activeBackupJob = null
+                                isBusy = false
+                                Toast.makeText(this@MainActivity, trS(latestIsEs, "Operación cancelada", "Operation cancelled"), Toast.LENGTH_SHORT).show()
+                            }
+                        )
+
+                        is AppRoute.LibraryPager -> LibraryPagerViewer(
+                            songs = route.orderedSongs, initialIndex = route.initialIndex,
+                            database = database, settings = settings, onBack = { currentRoute = AppRoute.Home },
+                            onExportPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                            onExportXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
+                        )
+
+                        is AppRoute.SetlistDetail -> SetlistDetailScreen(
+                            setlistId = route.setlistId,
+                            database = database,
+                            isBusy = isBusy,
+                            onBack = { currentRoute = AppRoute.Home },
+                            onOpenSongAtIndex = { ordered, index -> currentRoute = AppRoute.SetlistPager(route.setlistId, ordered, index) },
+                            onImportFilesToSetlist = { targetId ->
+                                pendingImportSetlistId = targetId
+                                openFilesLauncher.launch(arrayOf("*/*"))
+                            },
+                            onImportFolderToSetlist = { targetId ->
+                                pendingImportFolderSetlistId = targetId
+                                openFolderLauncher.launch(null)
+                            },
+                            onExportSetlistBundle = { sl, items -> pendingExport = ExportRequest.SetlistBundle(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}.zip") },
+                            onExportSetlistPdf = { sl, items -> pendingExport = ExportRequest.SetlistPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}.pdf") },
+                            onExportSetlistIndexPdf = { sl, items -> pendingExport = ExportRequest.SetlistIndexPdf(sl, items); exportPdfLauncher.launch("${safeFile(sl.name)}_List.pdf") },
+                            onExportSetlistXmlZip = { sl, items -> pendingExport = ExportRequest.SetlistXmlZip(sl, items); exportZipLauncher.launch("${safeFile(sl.name)}_MusicXML.zip") },
+                            onExportSongPdf = { d -> pendingExport = ExportRequest.SongPdf(d.song, d.item.transposeSemitones, d.item.targetFifths); exportPdfLauncher.launch("${safeFile(d.song.title)}.pdf") },
+                            onExportSongXml = { d -> pendingExport = ExportRequest.SongXml(d.song, d.item.transposeSemitones, d.item.targetFifths); exportXmlLauncher.launch("${safeFile(d.song.title)}.musicxml") }
+                        )
+
+                        is AppRoute.SetlistPager -> SetlistPagerScreen(
+                            songsInSetlist = route.orderedSongs, initialSongIndex = route.initialIndex,
+                            database = database, settings = settings, onBack = { currentRoute = AppRoute.SetlistDetail(route.setlistId) },
+                            onExportSongPdf = { s, shift, fifths -> pendingExport = ExportRequest.SongPdf(s, shift, fifths); exportPdfLauncher.launch("${safeFile(s.title)}.pdf") },
+                            onExportSongXml = { s, shift, fifths -> pendingExport = ExportRequest.SongXml(s, shift, fifths); exportXmlLauncher.launch("${safeFile(s.title)}.musicxml") }
+                        )
+                    }
+
+                    pendingFolderUri?.let { treeUri ->
+                        AlertDialog(
+                            onDismissRequest = { pendingFolderUri = null },
+                            title = { Text(tr("Importar carpeta", "Import folder")) },
+                            text = { Text(tr("¿Quieres crear también un Setlist automático con las canciones de esta carpeta?", "Do you also want to create an automatic Setlist with the songs in this folder?")) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    pendingFolderUri = null; isBusy = true
+                                    scope.launch {
+                                        val res = importManager.importFolderCollection(treeUri, true); isBusy = false
+                                        val es = latestIsEs
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            trS(es, "Importadas ${res.songsImported} canciones y creado el Setlist", "Imported ${res.songsImported} songs and created the Setlist"),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }) { Text(tr("Sí, crear Setlist", "Yes, create Setlist")) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    pendingFolderUri = null; isBusy = true
+                                    scope.launch {
+                                        val res = importManager.importFolderCollection(treeUri, false); isBusy = false
+                                        val es = latestIsEs
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            trS(es, "Importadas ${res.songsImported} canciones a Biblioteca", "Imported ${res.songsImported} songs to Library"),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }) { Text(tr("Solo Biblioteca", "Library only")) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -406,7 +434,7 @@ class MainActivity : ComponentActivity() {
 
 private suspend fun resolveOrderedSetlistItems(database: AppDatabase, setlist: SetlistEntity): List<SetlistSongDetail> {
     val raw = database.setlistDao().observeSetlistItems(setlist.id).first()
-    val collator = Collator.getInstance(Locale("es", "ES"))
+    val collator = Collator.getInstance(Locale.getDefault())
     return when (setlist.sortMode) {
         SetlistSortMode.ALPHABETICAL -> raw.sortedWith { a, b -> collator.compare(a.song.title, b.song.title) }
         SetlistSortMode.ALPHABETICAL_DESC -> raw.sortedWith { a, b -> collator.compare(b.song.title, a.song.title) }
