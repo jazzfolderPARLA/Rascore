@@ -28,10 +28,14 @@ object MusicXmlWriter {
         sb.appendLine("""  <part id="P1">""")
 
         song.measures.forEachIndexed { idx, m ->
-            val cellAttr = if (m.customCellCount != null) """ cell-count="${m.customCellCount}"""" else ""
-            sb.appendLine("""    <measure number="${idx + 1}"$cellAttr>""")
+            val attrs = buildString {
+                if (m.customCellCount != null) append(""" cell-count="${m.customCellCount}"""")
+                if (m.noLeftBar) append(""" no-left-bar="yes"""")
+                if (m.noRightBar) append(""" no-right-bar="yes"""")
+            }
+            sb.appendLine("""    <measure number="${idx + 1}"$attrs>""")
             if (m.startsNewLine && idx > 0) sb.appendLine("""      <print new-system="yes"/>""")
-            m.timeSignatureChange?.let { curBeats = it.first; curBeatType = it.second }
+            m.timeSignatureChange?.let { curBeats = it.first.coerceAtLeast(1); curBeatType = it.second.coerceAtLeast(1) }
 
             sb.appendLine("""      <attributes>""")
             if (idx == 0) {
@@ -88,7 +92,7 @@ object MusicXmlWriter {
             val totalMeasureTicks = ((curBeats * div * 4) / curBeatType).coerceAtLeast(div)
             val slotCount = (m.customCellCount ?: defaultBeatsPerMeasure(curBeats, curBeatType)).coerceAtLeast(1)
             val slotTicks = (totalMeasureTicks / slotCount).coerceAtLeast(1)
-            val totalTicks = (slotCount * slotTicks).coerceAtLeast(div)
+            val totalTicks = (slotCount * slotTicks).coerceAtLeast(slotCount * 2)
             val sortedChords = m.chords.sortedBy { it.beatPosition }
             if (sortedChords.isEmpty()) {
                 sb.appendLine("""      <note><rest/><duration>$totalTicks</duration></note>""")
@@ -96,15 +100,21 @@ object MusicXmlWriter {
                 var cursorTick = 0
                 for (ci in sortedChords.indices) {
                     val tc = sortedChords[ci]
-                    val startTick = (((tc.beatPosition - 1f) * slotTicks).roundToInt()).coerceIn(cursorTick, totalTicks - 1)
+                    // Blindaje: nunca hacer coerceIn con rango vacío si cursorTick ya alcanzó totalTicks
+                    if (cursorTick >= totalTicks) {
+                        appendHarmony(sb, tc.chord)
+                        continue
+                    }
+                    val rawStart = ((tc.beatPosition - 1f) * slotTicks).roundToInt()
+                    val startTick = rawStart.coerceIn(cursorTick, (totalTicks - 1).coerceAtLeast(cursorTick))
                     if (startTick > cursorTick) {
                         sb.appendLine("""      <note><rest/><duration>${startTick - cursorTick}</duration></note>""")
                         cursorTick = startTick
                     }
                     appendHarmony(sb, tc.chord)
-                    val nextTick = sortedChords.getOrNull(ci + 1)?.let {
-                        (((it.beatPosition - 1f) * slotTicks).roundToInt()).coerceIn(cursorTick + 1, totalTicks)
-                    } ?: totalTicks
+                    val nextRaw = sortedChords.getOrNull(ci + 1)?.let { ((it.beatPosition - 1f) * slotTicks).roundToInt() } ?: totalTicks
+                    val safeMinNext = (cursorTick + 1).coerceAtMost(totalTicks)
+                    val nextTick = nextRaw.coerceIn(safeMinNext, totalTicks)
                     val dur = (nextTick - cursorTick).coerceAtLeast(1)
                     sb.appendLine("""      <note><rest/><duration>$dur</duration></note>""")
                     cursorTick += dur
