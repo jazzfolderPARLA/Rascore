@@ -4,9 +4,15 @@ import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.nio.charset.Charset
 import java.util.zip.ZipInputStream
 
 object MusicXmlParser {
+
+    private val xmlDeclEncodingRegex = Regex(
+        """^(\s*<\?xml[^>]*encoding=["'])([^"']+)(["'])""",
+        RegexOption.IGNORE_CASE
+    )
 
     private data class RawMeasureData(
         val measure: ParsedMeasure,
@@ -16,13 +22,62 @@ object MusicXmlParser {
         val endingStop: Boolean
     )
 
-    fun parseFromBytes(rawBytes: ByteArray, fileName: String): Pair<ParsedSong, String> {
-        val xmlBytes = if (fileName.endsWith(".mxl", ignoreCase = true) || isZipHeader(rawBytes)) extractXmlFromMxl(rawBytes) else rawBytes
-        val song = parseXmlStream(ByteArrayInputStream(xmlBytes), fallbackTitle = fileName.substringBeforeLast("."))
-        return song to xmlBytes.decodeToString()
+    private data class ParsedPartResult(
+        val originalFifths: Int,
+        val isMinor: Boolean,
+        val beats: Int,
+        val beatType: Int,
+        val style: String?,
+        val tempo: Int?,
+        val tempoBeatUnit: String?,
+        val tempoBeatDot: Boolean?,
+        val measures: List<ParsedMeasure>
+    ) {
+        val totalChords: Int get() = measures.sumOf { it.chords.size }
     }
 
-    private fun isZipHeader(bytes: ByteArray): Boolean = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
+    fun parseFromBytes(rawBytes: ByteArray, fileName: String): Pair<ParsedSong, String> {
+        val xmlBytes = if (fileName.endsWith(".mxl", ignoreCase = true) || isZipHeader(rawBytes)) {
+            extractXmlFromMxl(rawBytes)
+        } else {
+            rawBytes
+        }
+        val (normalizedXml, utf8Bytes) = normalizeXmlEncoding(xmlBytes)
+        val song = parseXmlStream(
+            ByteArrayInputStream(utf8Bytes),
+            fallbackTitle = fileName.substringBeforeLast(".")
+        )
+        return song to normalizedXml
+    }
+
+    private fun normalizeXmlEncoding(bytes: ByteArray): Pair<String, ByteArray> {
+        val decoded = when {
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            else -> {
+                val headLen = bytes.size.coerceAtMost(200)
+                val head = String(bytes, 0, headLen, Charsets.ISO_8859_1)
+                val declared = xmlDeclEncodingRegex.find(head)?.groupValues?.get(2)
+                val charset = if (!declared.isNullOrBlank()) {
+                    runCatching { Charset.forName(declared) }.getOrDefault(Charsets.UTF_8)
+                } else {
+                    Charsets.UTF_8
+                }
+                String(bytes, charset)
+            }
+        }
+        val normalized = decoded.replaceFirst(xmlDeclEncodingRegex) { match ->
+            "${match.groupValues[1]}UTF-8${match.groupValues[3]}"
+        }
+        return normalized to normalized.toByteArray(Charsets.UTF_8)
+    }
+
+    private fun isZipHeader(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
 
     private fun extractXmlFromMxl(mxlBytes: ByteArray): ByteArray {
         val entries = mutableMapOf<String, ByteArray>()
@@ -46,7 +101,9 @@ object MusicXmlParser {
     private fun parseContainerRootFile(stream: InputStream): String? {
         val parser = Xml.newPullParser().apply { setInput(stream, null) }
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") return parser.getAttributeValue(null, "full-path")
+            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") {
+                return parser.getAttributeValue(null, "full-path")
+            }
             parser.next()
         }
         return null
@@ -55,14 +112,12 @@ object MusicXmlParser {
     private fun parseXmlStream(stream: InputStream, fallbackTitle: String): ParsedSong {
         val parser = Xml.newPullParser().apply {
             setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-            setInput(stream, null)
+            setInput(stream, "UTF-8")
         }
         var title = ""; var composer = ""; var composerFromCreator = false; var style = ""
         var tempo: Int? = null; var tempoBeatUnit = "quarter"; var tempoBeatDot = false
-        var isChordSheetChart = false; var originalFifths = 0; var isMinor = false
-        var beats = 4; var beatType = 4; var barsPerLine = 4; var divisions = 1
-        var firstPartParsed = false; var firstTimeCaptured = false
-        val measures = mutableListOf<ParsedMeasure>()
+        var isChordSheetChart = false; var barsPerLine = 4
+        var selectedPart: ParsedPartResult? = null
 
         while (parser.eventType != XmlPullParser.END_DOCUMENT) {
             if (parser.eventType == XmlPullParser.START_TAG) {
@@ -110,51 +165,62 @@ object MusicXmlParser {
                         }
                     }
                     "part" -> {
-                        if (!firstPartParsed) {
-                            firstPartParsed = true
-                            parsePart(
-                                parser = parser, isChordChart = { isChordSheetChart },
-                                onAttributes = { div, fifths, minor, b, bt ->
-                                    if (div != null) divisions = div
-                                    if (fifths != null) originalFifths = fifths
-                                    if (minor != null) isMinor = minor
-                                    if (b != null && bt != null && !firstTimeCaptured) { beats = b; beatType = bt; firstTimeCaptured = true }
-                                },
-                                onFirstMeasureFinished = { firstTimeCaptured = true },
-                                onMeta = { foundStyle, foundTempo, foundUnit, foundDot ->
-                                    if (style.isBlank() && !foundStyle.isNullOrBlank()) style = foundStyle
-                                    if (tempo == null && foundTempo != null) {
-                                        tempo = foundTempo
-                                        if (!foundUnit.isNullOrBlank()) tempoBeatUnit = foundUnit
-                                        if (foundDot != null) tempoBeatDot = foundDot
-                                    }
-                                },
-                                currentDivisions = { divisions }, measuresOut = measures
-                            )
-                        } else MusicXmlTagReaders.skipTag(parser)
+                        // Si ya tenemos una parte con acordes (<harmony>), omitimos el resto.
+                        // Si la primera no tiene acordes, probamos en las siguientes.
+                        if (selectedPart == null || selectedPart.totalChords == 0) {
+                            val candidate = parsePart(parser = parser, isChordChart = isChordSheetChart)
+                            if (selectedPart == null || candidate.totalChords > 0) {
+                                selectedPart = candidate
+                            }
+                        } else {
+                            MusicXmlTagReaders.skipTag(parser)
+                        }
                     }
                 }
             }
             parser.next()
         }
 
+        val winner = selectedPart
+        val finalStyle = style.ifBlank { winner?.style.orEmpty() }
+        val finalTempo = tempo ?: winner?.tempo
+        val finalTempoUnit = if (tempo != null) tempoBeatUnit else (winner?.tempoBeatUnit ?: tempoBeatUnit)
+        val finalTempoDot = if (tempo != null) tempoBeatDot else (winner?.tempoBeatDot ?: tempoBeatDot)
+
         return ParsedSong(
-            title = title.ifBlank { fallbackTitle }, composer = composer, style = style,
-            tempo = tempo, tempoBeatUnit = tempoBeatUnit, tempoBeatDot = tempoBeatDot,
-            originalFifths = originalFifths, isMinor = isMinor,
-            beatsPerMeasure = beats, beatType = beatType, barsPerLine = barsPerLine, measures = measures
+            title = title.ifBlank { fallbackTitle },
+            composer = composer,
+            style = finalStyle,
+            tempo = finalTempo,
+            tempoBeatUnit = finalTempoUnit,
+            tempoBeatDot = finalTempoDot,
+            originalFifths = winner?.originalFifths ?: 0,
+            isMinor = winner?.isMinor ?: false,
+            beatsPerMeasure = winner?.beats ?: 4,
+            beatType = winner?.beatType ?: 4,
+            barsPerLine = barsPerLine,
+            measures = winner?.measures ?: emptyList()
         )
     }
 
     private fun parsePart(
-        parser: XmlPullParser, isChordChart: () -> Boolean,
-        onAttributes: (Int?, Int?, Boolean?, Int?, Int?) -> Unit,
-        onFirstMeasureFinished: () -> Unit,
-        onMeta: (String?, Int?, String?, Boolean?) -> Unit,
-        currentDivisions: () -> Int, measuresOut: MutableList<ParsedMeasure>
-    ) {
+        parser: XmlPullParser,
+        isChordChart: Boolean
+    ): ParsedPartResult {
+        var divisions = 1
+        var originalFifths = 0
+        var isMinor = false
+        var beats = 4
+        var beatType = 4
+        var firstTimeCaptured = false
         var lastTime: Pair<Int, Int>? = null
+        var partStyle: String? = null
+        var partTempo: Int? = null
+        var partTempoUnit: String? = null
+        var partTempoDot: Boolean? = null
+
         val rawList = mutableListOf<RawMeasureData>()
+        val measuresOut = mutableListOf<ParsedMeasure>()
 
         while (!(parser.eventType == XmlPullParser.END_TAG && parser.name == "part")) {
             if (parser.eventType == XmlPullParser.START_TAG && parser.name == "measure") {
@@ -166,23 +232,54 @@ object MusicXmlParser {
                 val parsed = parseMeasure(
                     parser, measureNum, customCells, noLeftBar, noRightBar, isFirst,
                     onAttributes = { div, fifths, minor, b, bt ->
-                        onAttributes(div, fifths, minor, b, bt)
-                        if (b != null && bt != null) lastTime = b to bt
+                        if (div != null) divisions = div
+                        if (fifths != null) originalFifths = fifths
+                        if (minor != null) isMinor = minor
+                        if (b != null && bt != null) {
+                            if (!firstTimeCaptured) {
+                                beats = b; beatType = bt; firstTimeCaptured = true
+                            }
+                            lastTime = b to bt
+                        }
                     },
-                    onMeta = onMeta, currentDivisions = currentDivisions, lastKnownTime = { lastTime }
+                    onMeta = { foundStyle, foundTempo, foundUnit, foundDot ->
+                        if (partStyle.isNullOrBlank() && !foundStyle.isNullOrBlank()) partStyle = foundStyle
+                        if (partTempo == null && foundTempo != null) {
+                            partTempo = foundTempo
+                            if (!foundUnit.isNullOrBlank()) partTempoUnit = foundUnit
+                            if (foundDot != null) partTempoDot = foundDot
+                        }
+                    },
+                    currentDivisions = { divisions },
+                    lastKnownTime = { lastTime }
                 )
-                if (isFirst) { if (lastTime == null) lastTime = 4 to 4; onFirstMeasureFinished() }
+                if (isFirst) {
+                    if (lastTime == null) lastTime = 4 to 4
+                    firstTimeCaptured = true
+                }
                 rawList.add(parsed)
             }
             parser.next()
         }
 
-        val modes = resolveRepeatModes(rawList, isChordChart())
+        val modes = resolveRepeatModes(rawList, isChordChart)
         val endings = resolveEndingSpans(rawList)
         rawList.forEachIndexed { idx, raw ->
             val (endingNum, endingRole) = endings[idx]
             measuresOut.add(raw.measure.copy(repeatMode = modes[idx], endingNumber = endingNum, endingRole = endingRole))
         }
+
+        return ParsedPartResult(
+            originalFifths = originalFifths,
+            isMinor = isMinor,
+            beats = beats,
+            beatType = beatType,
+            style = partStyle,
+            tempo = partTempo,
+            tempoBeatUnit = partTempoUnit,
+            tempoBeatDot = partTempoDot,
+            measures = measuresOut
+        )
     }
 
     private fun resolveRepeatModes(rawList: List<RawMeasureData>, isChordChart: Boolean): List<MeasureRepeatMode> {
@@ -231,20 +328,27 @@ object MusicXmlParser {
             val startM = rawList[i].measure
             val endIdx = if (startM.repeatEnd || startM.finalBarEnd || startM.doubleBarEnd) i else {
                 var foundEnd: Int? = null
-                val maxLook = (i + 3).coerceAtMost(rawList.lastIndex)
-                for (j in (i + 1)..maxLook) {
+                for (j in (i + 1)..rawList.lastIndex) {
                     val r = rawList[j]; val mj = r.measure
                     if (r.endingStart != null || mj.rehearsalMark != null || mj.doubleBarStart || mj.repeatStart) {
-                        if (!rawList[i].endingStop) foundEnd = j - 1; break
+                        if (!rawList[i].endingStop) foundEnd = j - 1
+                        break
                     }
-                    if (r.endingStop || mj.repeatEnd || mj.finalBarEnd || mj.doubleBarEnd) { foundEnd = j; break }
+                    if (r.endingStop || mj.repeatEnd || mj.finalBarEnd || mj.doubleBarEnd) {
+                        foundEnd = j
+                        break
+                    }
                 }
                 foundEnd ?: i
             }
             if (endIdx <= i) { result[i] = startNum to EndingSpanRole.SINGLE; i++ }
             else {
                 for (k in i..endIdx) {
-                    result[k] = startNum to when (k) { i -> EndingSpanRole.START; endIdx -> EndingSpanRole.STOP; else -> EndingSpanRole.MIDDLE }
+                    result[k] = startNum to when (k) {
+                        i -> EndingSpanRole.START
+                        endIdx -> EndingSpanRole.STOP
+                        else -> EndingSpanRole.MIDDLE
+                    }
                 }
                 i = endIdx + 1
             }
@@ -327,12 +431,9 @@ object MusicXmlParser {
                         if (chord != null) {
                             val div = currentDivisions().coerceAtLeast(1)
                             val (tsBeats, tsType) = lastKnownTime() ?: (4 to 4)
-                            val slotCount = defaultBeatsPerMeasure(tsBeats, tsType).coerceAtLeast(1)
-                            val slotTicks = if (tsType == 8 && tsBeats % 3 == 0 && tsBeats >= 6) {
-                                ((tsBeats * div * 4f) / tsType.toFloat()) / slotCount.toFloat()
-                            } else {
-                                div.toFloat()
-                            }
+                            val safeType = tsType.coerceAtLeast(1)
+                            val slotCount = defaultBeatsPerMeasure(tsBeats, safeType).coerceAtLeast(1)
+                            val slotTicks = ((tsBeats * div * 4f) / safeType.toFloat()) / slotCount.toFloat()
                             val beatPos = ((currentTicks + offsetTicks).toFloat() / slotTicks.coerceAtLeast(1f)) + 1f
                             chords.add(TimedChord(beatPos.coerceAtLeast(1f), chord))
                         }
