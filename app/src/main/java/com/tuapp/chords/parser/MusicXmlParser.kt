@@ -70,8 +70,11 @@ object MusicXmlParser {
                 String(bytes, charset)
             }
         }
-        val normalized = decoded.replaceFirst(xmlDeclEncodingRegex) { match ->
-            "${match.groupValues[1]}UTF-8${match.groupValues[3]}"
+        val encodingRange = xmlDeclEncodingRegex.find(decoded)?.groups?.get(2)?.range
+        val normalized = if (encodingRange != null) {
+            decoded.replaceRange(encodingRange, "UTF-8")
+        } else {
+            decoded
         }
         return normalized to normalized.toByteArray(Charsets.UTF_8)
     }
