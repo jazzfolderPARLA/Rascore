@@ -43,7 +43,8 @@ data class AnnotationDto(
 data class ImportResult(
     val songsImported: Int = 0,
     val setlistsImported: Int = 0,
-    val errors: List<String> = emptyList()
+    val errors: List<String> = emptyList(),
+    val warnings: List<String> = emptyList()
 )
 
 class ImportManager(
@@ -52,11 +53,18 @@ class ImportManager(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private data class ZipIdsResult(
+        val ids: List<Long>,
+        val errors: List<String>,
+        val warnings: List<String>
+    )
+
     suspend fun importDocuments(uris: List<Uri>, createSetlistFromZip: Boolean = true): ImportResult =
         withContext(Dispatchers.IO) {
             var totalSongs = 0
             var totalSetlists = 0
             val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
 
             for (uri in uris) {
                 val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
@@ -67,6 +75,7 @@ class ImportManager(
                             totalSongs += zipResult.songsImported
                             totalSetlists += zipResult.setlistsImported
                             errors.addAll(zipResult.errors)
+                            warnings.addAll(zipResult.warnings)
                         }
                         isHtmlFile(name) -> {
                             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -75,11 +84,12 @@ class ImportManager(
                             totalSongs += htmlResult.songsImported
                             totalSetlists += htmlResult.setlistsImported
                             errors.addAll(htmlResult.errors)
+                            warnings.addAll(htmlResult.warnings)
                         }
                         isMusicXmlFile(name) -> {
                             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                                 ?: throw IllegalStateException("No se pudo abrir $name")
-                            saveSingleSong(bytes, name)
+                            saveSingleSong(bytes, name, warnings)
                             totalSongs++
                         }
                     }
@@ -87,22 +97,24 @@ class ImportManager(
                     errors.add("$name: ${e.localizedMessage ?: "Error desconocido"}")
                 }
             }
-            ImportResult(totalSongs, totalSetlists, errors)
+            ImportResult(totalSongs, totalSetlists, errors, warnings)
         }
 
     suspend fun importDocumentsIntoSetlist(uris: List<Uri>, setlistId: Long): ImportResult =
         withContext(Dispatchers.IO) {
             val importedIds = mutableListOf<Long>()
             val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
 
             for (uri in uris) {
                 val name = getDisplayName(uri) ?: "archivo_${System.currentTimeMillis()}"
                 try {
                     when {
                         name.endsWith(".zip", ignoreCase = true) -> {
-                            val ids = importZipReturningIds(uri)
-                            importedIds.addAll(ids.first)
-                            errors.addAll(ids.second)
+                            val res = importZipReturningIds(uri)
+                            importedIds.addAll(res.ids)
+                            errors.addAll(res.errors)
+                            warnings.addAll(res.warnings)
                         }
                         isHtmlFile(name) -> {
                             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -115,7 +127,7 @@ class ImportManager(
                         isMusicXmlFile(name) -> {
                             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                                 ?: throw IllegalStateException("No se pudo abrir $name")
-                            importedIds.add(saveSingleSong(bytes, name))
+                            importedIds.add(saveSingleSong(bytes, name, warnings))
                         }
                     }
                 } catch (e: Exception) {
@@ -132,7 +144,7 @@ class ImportManager(
                 }
             }
 
-            ImportResult(songsImported = importedIds.size, setlistsImported = 0, errors = errors)
+            ImportResult(songsImported = importedIds.size, setlistsImported = 0, errors = errors, warnings = warnings)
         }
 
     suspend fun importFolderCollection(
@@ -148,6 +160,7 @@ class ImportManager(
         var totalSongs = 0
         var setlistsCreated = 0
         val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
         val importedSongIds = mutableListOf<Long>()
 
         for (doc in musicFiles) {
@@ -161,7 +174,7 @@ class ImportManager(
                         totalSongs++
                     }
                 } else {
-                    importedSongIds.add(saveSingleSong(bytes, fileName))
+                    importedSongIds.add(saveSingleSong(bytes, fileName, warnings))
                     totalSongs++
                 }
             } catch (e: Exception) {
@@ -175,7 +188,7 @@ class ImportManager(
             setlistsCreated = 1
         }
 
-        ImportResult(totalSongs, setlistsCreated, errors)
+        ImportResult(totalSongs, setlistsCreated, errors, warnings)
     }
 
     suspend fun importFolderIntoSetlist(treeUri: Uri, setlistId: Long): ImportResult =
@@ -188,6 +201,7 @@ class ImportManager(
 
             val importedSongIds = mutableListOf<Long>()
             val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
 
             for (doc in musicFiles) {
                 val fileName = doc.name ?: continue
@@ -199,7 +213,7 @@ class ImportManager(
                             importedSongIds.add(saveParsedSong(parsed, plainXml))
                         }
                     } else {
-                        importedSongIds.add(saveSingleSong(bytes, fileName))
+                        importedSongIds.add(saveSingleSong(bytes, fileName, warnings))
                     }
                 } catch (e: Exception) {
                     errors.add("$fileName: ${e.localizedMessage}")
@@ -215,7 +229,7 @@ class ImportManager(
                 }
             }
 
-            ImportResult(songsImported = importedSongIds.size, setlistsImported = 0, errors = errors)
+            ImportResult(songsImported = importedSongIds.size, setlistsImported = 0, errors = errors, warnings = warnings)
         }
 
     private suspend fun importHtmlBytes(
@@ -237,30 +251,16 @@ class ImportManager(
         return ImportResult(songsImported = ids.size, setlistsImported = setlists)
     }
 
-    private suspend fun importZipReturningIds(zipUri: Uri): Pair<List<Long>, List<String>> {
+    private suspend fun importZipReturningIds(zipUri: Uri): ZipIdsResult {
         val tempDir = File(context.cacheDir, "zip_import_${UUID.randomUUID()}").apply { mkdirs() }
         return try {
-            context.contentResolver.openInputStream(zipUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val outFile = File(tempDir, entry.name).canonicalFile
-                            if (outFile.path.startsWith(tempDir.canonicalPath)) {
-                                outFile.parentFile?.mkdirs()
-                                outFile.outputStream().use { zis.copyTo(it) }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            }
+            extractZipSafely(zipUri, tempDir)
             val files = tempDir.walkTopDown().filter {
                 it.isFile && (isMusicXmlFile(it.name) || isHtmlFile(it.name))
             }.toList()
             val importedIds = mutableListOf<Long>()
             val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
             for (file in files) {
                 try {
                     if (isHtmlFile(file.name)) {
@@ -269,13 +269,13 @@ class ImportManager(
                             importedIds.add(saveParsedSong(parsed, plainXml))
                         }
                     } else {
-                        importedIds.add(saveSingleSong(file.readBytes(), file.name))
+                        importedIds.add(saveSingleSong(file.readBytes(), file.name, warnings))
                     }
                 } catch (e: Exception) {
                     errors.add("${file.name}: ${e.localizedMessage}")
                 }
             }
-            importedIds to errors
+            ZipIdsResult(importedIds, errors, warnings)
         } finally {
             tempDir.deleteRecursively()
         }
@@ -288,22 +288,7 @@ class ImportManager(
     ): ImportResult {
         val tempDir = File(context.cacheDir, "zip_import_${UUID.randomUUID()}").apply { mkdirs() }
         return try {
-            context.contentResolver.openInputStream(zipUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val outFile = File(tempDir, entry.name).canonicalFile
-                            if (outFile.path.startsWith(tempDir.canonicalPath)) {
-                                outFile.parentFile?.mkdirs()
-                                outFile.outputStream().use { zis.copyTo(it) }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            }
+            extractZipSafely(zipUri, tempDir)
 
             val manifestFile = File(tempDir, "setlist.json")
             if (manifestFile.exists()) {
@@ -315,6 +300,7 @@ class ImportManager(
                 }.toList()
                 val importedIds = mutableListOf<Long>()
                 val errors = mutableListOf<String>()
+                val warnings = mutableListOf<String>()
 
                 for (file in files) {
                     try {
@@ -324,7 +310,7 @@ class ImportManager(
                                 importedIds.add(saveParsedSong(parsed, plainXml))
                             }
                         } else {
-                            importedIds.add(saveSingleSong(file.readBytes(), file.name))
+                            importedIds.add(saveSingleSong(file.readBytes(), file.name, warnings))
                         }
                     } catch (e: Exception) {
                         errors.add("${file.name}: ${e.localizedMessage}")
@@ -336,10 +322,30 @@ class ImportManager(
                     createSetlistWithSongs(zipTitle, importedIds)
                     setlists = 1
                 }
-                ImportResult(importedIds.size, setlists, errors)
+                ImportResult(importedIds.size, setlists, errors, warnings)
             }
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    private fun extractZipSafely(zipUri: Uri, destDir: File) {
+        context.contentResolver.openInputStream(zipUri)?.use { input ->
+            ZipInputStream(input).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val outFile = File(destDir, entry.name)
+                        if (isSafeChild(destDir, outFile)) {
+                            val canonicalOut = outFile.canonicalFile
+                            canonicalOut.parentFile?.mkdirs()
+                            canonicalOut.outputStream().use { zis.copyTo(it) }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
         }
     }
 
@@ -357,12 +363,18 @@ class ImportManager(
 
         var songsCount = 0
         val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
 
         manifest.items.sortedBy { it.orderIndex }.forEach { item ->
-            val songFile = File(baseDir, item.fileName)
-            if (songFile.exists()) {
+            val candidateFile = File(baseDir, item.fileName)
+            if (!isSafeChild(baseDir, candidateFile)) {
+                errors.add("${item.fileName}: ruta no válida")
+                return@forEach
+            }
+            val songFile = candidateFile.canonicalFile
+            if (songFile.exists() && songFile.isFile) {
                 try {
-                    val songId = saveSingleSong(songFile.readBytes(), songFile.name)
+                    val songId = saveSingleSong(songFile.readBytes(), songFile.name, warnings)
                     database.setlistDao().insertSetlistItem(
                         SetlistItemEntity(
                             setlistId = setlistId,
@@ -396,11 +408,18 @@ class ImportManager(
             }
         }
 
-        return ImportResult(songsImported = songsCount, setlistsImported = 1, errors = errors)
+        return ImportResult(songsImported = songsCount, setlistsImported = 1, errors = errors, warnings = warnings)
     }
 
-    private suspend fun saveSingleSong(rawBytes: ByteArray, fileName: String): Long {
+    private suspend fun saveSingleSong(
+        rawBytes: ByteArray,
+        fileName: String,
+        warnings: MutableList<String>? = null
+    ): Long {
         val (parsed, plainXml) = MusicXmlParser.parseFromBytes(rawBytes, fileName)
+        if (warnings != null && parsed.measures.all { it.chords.isEmpty() }) {
+            warnings.add("$fileName: no contiene cifrados de acordes (<harmony>)")
+        }
         return saveParsedSong(parsed, plainXml)
     }
 
@@ -434,6 +453,11 @@ class ImportManager(
                 )
             )
         }
+    }
+
+    private fun isSafeChild(baseDir: File, childFile: File): Boolean {
+        val basePath = baseDir.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        return childFile.canonicalFile.path.startsWith(basePath)
     }
 
     private fun collectMusicFilesRecursively(dir: DocumentFile, out: MutableList<DocumentFile>) {
