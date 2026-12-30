@@ -1,6 +1,10 @@
 package com.tuapp.chords.ui
 
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,15 +17,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
+import com.tuapp.chords.R
 import com.tuapp.chords.data.LocalIsSpanish
 import com.tuapp.chords.data.MeasureAnnotationEntity
 import com.tuapp.chords.data.MusicSymbolType
 import com.tuapp.chords.data.displayLabel
 import com.tuapp.chords.data.tr
+import com.tuapp.chords.parser.MusicXmlTagReaders
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -189,6 +202,56 @@ fun AnnotationPickerSheet(
 }
 
 @Composable
+private fun TempoNoteGlyph(
+    beatUnit: String,
+    withDot: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val bravuraTf = remember {
+        ResourcesCompat.getFont(context, R.font.bravura_text) ?: Typeface.DEFAULT
+    }
+    Canvas(modifier = modifier) {
+        drawIntoCanvas { canvas ->
+            val glyph = MusicXmlTagReaders.tempoSymbolSmufl(beatUnit)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = bravuraTf
+                textSize = 64f
+                this.color = color.toArgb()
+            }
+            val bounds = Rect()
+            paint.getTextBounds(glyph, 0, glyph.length, bounds)
+            val targetH = size.height * 0.80f
+            paint.textSize = 64f * (targetH / bounds.height().toFloat().coerceAtLeast(1f))
+            paint.getTextBounds(glyph, 0, glyph.length, bounds)
+
+            val dotExtra = if (withDot) size.height * 0.24f else 0f
+            val maxGlyphW = (size.width - dotExtra).coerceAtLeast(4f)
+            if (bounds.width() > maxGlyphW && bounds.width() > 1) {
+                paint.textSize *= (maxGlyphW / bounds.width().toFloat())
+                paint.getTextBounds(glyph, 0, glyph.length, bounds)
+            }
+
+            val totalW = bounds.width().toFloat() + dotExtra
+            val startX = (size.width - totalW) / 2f
+            val baselineY = size.height / 2f - (bounds.top + bounds.bottom) / 2f
+            canvas.nativeCanvas.drawText(glyph, startX - bounds.left, baselineY, paint)
+
+            if (withDot) {
+                val dotR = (size.height * 0.085f).coerceIn(1.5f, 3.2f)
+                canvas.nativeCanvas.drawCircle(
+                    startX + bounds.width() + dotR * 1.8f,
+                    baselineY - dotR * 1.8f,
+                    dotR,
+                    paint
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun SongMetadataDialog(
     initialTitle: String, initialComposer: String, initialStyle: String, initialTempo: Int?, initialBeatUnit: String, initialBeatDot: Boolean,
     onDismiss: () -> Unit,
@@ -200,7 +263,7 @@ fun SongMetadataDialog(
     var bpmText by remember { mutableStateOf(initialTempo?.toString().orEmpty()) }
     var beatUnit by remember { mutableStateOf(initialBeatUnit) }
     var beatDot by remember { mutableStateOf(initialBeatDot) }
-    val units = listOf("quarter" to tr("Negra", "Quarter"), "half" to tr("Blanca", "Half"), "eighth" to tr("Corch.", "8th"))
+    val units = listOf("quarter" to tr("Negra", "Quarter"), "half" to tr("Blanca", "Half"), "eighth" to tr("Corchea", "8th"))
 
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text(tr("Editar datos de la partitura", "Edit chart details")) },
@@ -213,10 +276,39 @@ fun SongMetadataDialog(
                     OutlinedTextField(bpmText, { bpmText = it.filter { c -> c.isDigit() }.take(3) }, label = { Text("BPM") }, singleLine = true, modifier = Modifier.width(90.dp))
                 }
                 Text(tr("Figura del tempo", "Tempo note value"), style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    units.forEach { (key, lbl) -> FilterChip(selected = beatUnit == key, onClick = { beatUnit = key }, label = { Text(lbl) }) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    units.forEach { (key, lbl) ->
+                        val selected = beatUnit == key
+                        val glyphColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                        FilterChip(
+                            selected = selected,
+                            onClick = { beatUnit = key },
+                            modifier = Modifier.semantics { contentDescription = lbl },
+                            label = {
+                                TempoNoteGlyph(
+                                    beatUnit = key,
+                                    withDot = false,
+                                    color = glyphColor,
+                                    modifier = Modifier.size(width = 24.dp, height = 28.dp)
+                                )
+                            }
+                        )
+                    }
                 }
-                FilterChip(selected = beatDot, onClick = { beatDot = !beatDot }, label = { Text(tr("Con puntillo", "Dotted")) })
+                val dotColor = if (beatDot) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                FilterChip(
+                    selected = beatDot,
+                    onClick = { beatDot = !beatDot },
+                    leadingIcon = {
+                        TempoNoteGlyph(
+                            beatUnit = beatUnit,
+                            withDot = true,
+                            color = dotColor,
+                            modifier = Modifier.size(width = 24.dp, height = 22.dp)
+                        )
+                    },
+                    label = { Text(tr("Con puntillo", "Dotted")) }
+                )
             }
         },
         confirmButton = {
