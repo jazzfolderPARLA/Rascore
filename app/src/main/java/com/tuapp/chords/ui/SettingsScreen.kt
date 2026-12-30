@@ -38,9 +38,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private const val CONTACT_FORM_ENDPOINT = "https://formspree.io/f/TU_ID_FORMSPREE"
-private const val PRIVACY_CONTROLLER = "[NOMBRE O RAZÓN SOCIAL]"
-private const val PRIVACY_CONTACT_EMAIL = "[correo-alias-del-proyecto]"
+private const val CONTACT_FORM_ENDPOINT = "https://formspree.io/f/mqpbjkry"
+private const val PRIVACY_CONTROLLER = "Raúl Gama"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -181,7 +180,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            tr("Pasa de página atrás/adelante en setlists con un pedal externo (HID)", "Turn pages back/forward in setlists with an external HID pedal"),
+                            tr("Pasa de página atrás/adelante en setlists y biblioteca con un pedal externo (HID)", "Turn pages back/forward in setlists and library with an external HID pedal"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -488,8 +487,8 @@ private fun ContactFeedbackDialog(
                     // Primera capa informativa RGPD
                     Text(
                         tr(
-                            "Información básica RGPD: Responsable: $PRIVACY_CONTROLLER. Finalidad: gestionar tu consulta/sugerencia. Base legal: tu consentimiento. Encargado de envío: Formspree. Derechos en $PRIVACY_CONTACT_EMAIL.",
-                            "Basic GDPR notice: Controller: $PRIVACY_CONTROLLER. Purpose: handle your inquiry/suggestion. Legal basis: your consent. Form processor: Formspree. Rights at $PRIVACY_CONTACT_EMAIL."
+                            "Información básica RGPD: Responsable: $PRIVACY_CONTROLLER. Finalidad: gestionar tu consulta/sugerencia. Base legal: tu consentimiento. Encargado de envío: Formspree. Derechos: a través del formulario de contacto de esta app.",
+                            "Basic GDPR notice: Controller: $PRIVACY_CONTROLLER. Purpose: handle your inquiry/suggestion. Legal basis: your consent. Form processor: Formspree. Rights: via the in-app contact form."
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -561,7 +560,7 @@ private fun PrivacyPolicyDialog(isEs: Boolean, onDismiss: () -> Unit) {
 Última actualización: diciembre de 2026
 
 1. Responsable del tratamiento
-$PRIVACY_CONTROLLER. Contacto de privacidad: $PRIVACY_CONTACT_EMAIL.
+$PRIVACY_CONTROLLER. Contacto de privacidad: a través del formulario de contacto de esta app.
 
 2. Datos locales en el dispositivo
 Las canciones, listas (setlists), anotaciones y ajustes (incluido el modo de pedal Bluetooth) se guardan únicamente en tu dispositivo. El desarrollador no accede a ellos.
@@ -580,14 +579,14 @@ Al enviar el formulario voluntariamente, se trata tu mensaje y, solo si los faci
 Esta versión no incluye publicidad, analítica de terceros ni cuentas en la nube.
 
 6. Derechos
-Puedes ejercer acceso, rectificación, supresión, oposición, limitación y portabilidad escribiendo a $PRIVACY_CONTACT_EMAIL, y reclamar ante la AEPD (www.aepd.es).
+Puedes ejercer acceso, rectificación, supresión, oposición, limitación y portabilidad a través del formulario de contacto de esta app, y reclamar ante la AEPD (www.aepd.es).
                     """.trimIndent()
                 } else {
                     """
 Last updated: December 2026
 
 1. Data Controller
-$PRIVACY_CONTROLLER. Privacy contact: $PRIVACY_CONTACT_EMAIL.
+$PRIVACY_CONTROLLER. Privacy contact: via the in-app contact form.
 
 2. Local device data
 Songs, setlists, annotations, and settings (including Bluetooth pedal preferences) are stored locally on your device. The developer does not access them.
@@ -606,7 +605,7 @@ When you voluntarily submit the form, we process your message and, only if you p
 This version contains no ads, third-party analytics, or cloud accounts.
 
 6. Your rights
-You may exercise access, rectification, erasure, objection, restriction, and portability rights by contacting $PRIVACY_CONTACT_EMAIL, and lodge a complaint with your supervisory authority (e.g., www.aepd.es in Spain).
+You may exercise access, rectification, erasure, objection, restriction, and portability rights via the in-app contact form, and lodge a complaint with your supervisory authority (e.g., www.aepd.es in Spain).
                     """.trimIndent()
                 }
                 Text(text, style = MaterialTheme.typography.bodySmall)
