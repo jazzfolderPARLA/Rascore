@@ -1,6 +1,7 @@
 package com.tuapp.chords.data
 
 import android.content.Context
+import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -74,6 +75,16 @@ fun MusicSymbolType.displayLabel(isEs: Boolean): String = if (isEs) label else w
     MusicSymbolType.EIGHTH_TRIPLET -> "Triplet"
 }
 
+fun pedalKeyDisplayName(keyCode: Int, isEs: Boolean): String {
+    if (keyCode == 0) return trS(isEs, "Estándar (automático)", "Standard (automatic)")
+    val raw = KeyEvent.keyCodeToString(keyCode)
+        .removePrefix("KEYCODE_")
+        .replace('_', ' ')
+        .lowercase(Locale.getDefault())
+        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    return raw.ifBlank { "Key #$keyCode" }
+}
+
 enum class InstrumentTransposition(
     val label: String,
     val subtitle: String,
@@ -97,7 +108,10 @@ data class AppSettings(
     val instrument: InstrumentTransposition = InstrumentTransposition.C,
     val songsSortMode: SetlistSortMode = SetlistSortMode.ALPHABETICAL,
     val setlistsSortMode: SetlistSortMode = SetlistSortMode.ALPHABETICAL,
-    val language: AppLanguage = AppLanguage.SYSTEM
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val pedalEnabled: Boolean = false,
+    val pedalPrevKeyCode: Int = 0,
+    val pedalNextKeyCode: Int = 0
 )
 
 class SettingsStore(context: Context) {
@@ -118,7 +132,10 @@ class SettingsStore(context: Context) {
             instrument = runCatching { InstrumentTransposition.valueOf(instName ?: "") }.getOrDefault(InstrumentTransposition.C),
             songsSortMode = runCatching { SetlistSortMode.valueOf(songsSort ?: "") }.getOrDefault(SetlistSortMode.ALPHABETICAL),
             setlistsSortMode = runCatching { SetlistSortMode.valueOf(setlistsSort ?: "") }.getOrDefault(SetlistSortMode.ALPHABETICAL),
-            language = runCatching { AppLanguage.valueOf(langName ?: "") }.getOrDefault(AppLanguage.SYSTEM)
+            language = runCatching { AppLanguage.valueOf(langName ?: "") }.getOrDefault(AppLanguage.SYSTEM),
+            pedalEnabled = prefs.getBoolean("pedal_enabled", false),
+            pedalPrevKeyCode = prefs.getInt("pedal_prev_key", 0),
+            pedalNextKeyCode = prefs.getInt("pedal_next_key", 0)
         )
     }
 
@@ -145,5 +162,25 @@ class SettingsStore(context: Context) {
     fun setLanguage(language: AppLanguage) {
         prefs.edit().putString("app_language", language.name).apply()
         _settings.value = _settings.value.copy(language = language)
+    }
+
+    fun setPedalEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("pedal_enabled", enabled).apply()
+        _settings.value = _settings.value.copy(pedalEnabled = enabled)
+    }
+
+    fun setPedalPrevKeyCode(keyCode: Int) {
+        prefs.edit().putInt("pedal_prev_key", keyCode).apply()
+        _settings.value = _settings.value.copy(pedalPrevKeyCode = keyCode)
+    }
+
+    fun setPedalNextKeyCode(keyCode: Int) {
+        prefs.edit().putInt("pedal_next_key", keyCode).apply()
+        _settings.value = _settings.value.copy(pedalNextKeyCode = keyCode)
+    }
+
+    fun resetPedalKeys() {
+        prefs.edit().putInt("pedal_prev_key", 0).putInt("pedal_next_key", 0).apply()
+        _settings.value = _settings.value.copy(pedalPrevKeyCode = 0, pedalNextKeyCode = 0)
     }
 }
